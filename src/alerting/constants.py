@@ -1,0 +1,48 @@
+"""Business constants: alert codes and rule thresholds.
+
+Single source of truth for the numbers the brief defines. Keeping
+thresholds here (rather than inline in rules.py) makes every
+ambiguity decision greppable and demonstrates the values are business
+rules, not magic numbers.
+"""
+
+from decimal import Decimal
+from enum import IntEnum, unique
+
+# --- Rule thresholds -------------------------------------------------
+
+#: Rule 1100: alert when a withdrawal amount is strictly greater than this.
+LARGE_WITHDRAWAL_THRESHOLD = Decimal("100")
+
+#: Rule 123: alert when the 30-second deposit total is strictly greater
+#: than this ("exceeds" — exactly 200 does NOT alert).
+WINDOW_DEPOSIT_TOTAL_THRESHOLD = Decimal("200")
+
+#: Rule 30: number of consecutive withdrawals required to alert.
+CONSECUTIVE_WITHDRAWAL_COUNT = 3
+
+#: Rule 300: number of strictly increasing consecutive deposits required.
+CONSECUTIVE_INCREASING_DEPOSIT_COUNT = 3
+
+#: Rule 123: width of the rolling window in event-time units. The window
+#: is the CLOSED interval [t - 30, t] — deposits exactly 30 apart stack.
+WINDOW_SECONDS = 30
+
+# --- Alert codes ------------------------------------------------------
+
+@unique
+class AlertCode(IntEnum):
+    """Codes raised by the rule engine; values mirror the brief."""
+
+    #: Three consecutive withdrawals (rolling re-fire once streak >= 3).
+    THREE_CONSECUTIVE_WITHDRAWALS = 30
+
+    #: Total deposited within the rolling 30s window exceeds 200.
+    HIGH_DEPOSITS_IN_WINDOW = 123
+
+    #: Three consecutive strictly increasing deposits; withdrawals
+    #: interleaved between deposits are ignored per the brief.
+    CONSECUTIVE_INCREASING_DEPOSITS = 300
+
+    #: A single withdrawal strictly over 100.
+    LARGE_WITHDRAWAL = 1100

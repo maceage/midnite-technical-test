@@ -1,0 +1,1 @@
+"""Midnite event alerting API: FastAPI app, rule engine, and models."""
