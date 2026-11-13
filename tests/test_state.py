@@ -1,0 +1,178 @@
+from dataclasses import FrozenInstanceError
+from decimal import Decimal
+
+import pytest
+
+from alerting.state import StateStore, UserState, WindowDeposit
+
+
+def _window_times(state: UserState) -> list[int]:
+    return [d.time for d in state.deposit_window]
+
+
+class TestFreshState:
+    """A new UserState holds nothing and has no streaks."""
+
+    def test_defaults(self):
+        state = UserState()
+        assert list(state.deposit_window) == []
+        assert state.last_deposit_amount is None
+        assert state.deposit_streak == 0
+        assert state.withdrawal_streak == 0
+
+    def test_windows_are_not_shared_between_instances(self):
+        """Guards the default_factory: a shared deque would leak deposits."""
+        a, b = UserState(), UserState()
+        a.observe_deposit(time=0, amount=Decimal("10.00"))
+        assert list(b.deposit_window) == []
+
+
+class TestObserveWithdrawal:
+    """Withdrawals only advance the withdrawal streak."""
+
+    def test_increments_withdrawal_streak(self):
+        state = UserState()
+        state.observe_withdrawal()
+        state.observe_withdrawal()
+        assert state.withdrawal_streak == 2
+
+    def test_leaves_deposit_tracking_untouched(self):
+        state = UserState()
+        state.observe_deposit(time=0, amount=Decimal("10.00"))
+        state.observe_deposit(time=1, amount=Decimal("20.00"))
+        state.observe_withdrawal()
+        assert state.deposit_streak == 2
+        assert state.last_deposit_amount == Decimal("20.00")
+        assert _window_times(state) == [0, 1]
+
+    def test_does_not_prune_the_window(self):
+        """Pruning is lazy: only a deposit triggers it."""
+        state = UserState()
+        state.observe_deposit(time=0, amount=Decimal("10.00"))
+        state.observe_withdrawal()
+        assert _window_times(state) == [0]
+
+
+class TestObserveDeposit:
+    """Deposits feed the window, the increasing streak, and reset
+    the withdrawal streak."""
+
+    def test_appends_to_window(self):
+        state = UserState()
+        state.observe_deposit(time=5, amount=Decimal("10.00"))
+        assert list(state.deposit_window) == [
+            WindowDeposit(time=5, amount=Decimal("10.00"))
+        ]
+
+    def test_resets_withdrawal_streak(self):
+        state = UserState()
+        state.observe_withdrawal()
+        state.observe_withdrawal()
+        state.observe_deposit(time=0, amount=Decimal("10.00"))
+        assert state.withdrawal_streak == 0
+
+    def test_records_last_deposit_amount(self):
+        state = UserState()
+        state.observe_deposit(time=0, amount=Decimal("10.00"))
+        state.observe_deposit(time=1, amount=Decimal("5.00"))
+        assert state.last_deposit_amount == Decimal("5.00")
+
+    def test_first_deposit_starts_streak_at_one(self):
+        state = UserState()
+        state.observe_deposit(time=0, amount=Decimal("10.00"))
+        assert state.deposit_streak == 1
+
+    def test_strictly_larger_deposit_extends_streak(self):
+        state = UserState()
+        for t, amount in enumerate(["10.00", "10.01", "50.00"]):
+            state.observe_deposit(time=t, amount=Decimal(amount))
+        assert state.deposit_streak == 3
+
+    @pytest.mark.parametrize("second", ["10.00", "9.99"])
+    def test_non_increasing_deposit_restarts_streak_at_one(self, second):
+        state = UserState()
+        state.observe_deposit(time=0, amount=Decimal("5.00"))
+        state.observe_deposit(time=1, amount=Decimal("10.00"))
+        state.observe_deposit(time=2, amount=Decimal(second))
+        assert state.deposit_streak == 1
+
+    def test_prunes_before_appending(self):
+        state = UserState()
+        state.observe_deposit(time=0, amount=Decimal("10.00"))
+        state.observe_deposit(time=31, amount=Decimal("10.00"))
+        assert _window_times(state) == [31]
+
+
+class TestPruneWindow:
+    """The window is the closed interval [now - 30, now]."""
+
+    @staticmethod
+    def _state_with(*times: int) -> UserState:
+        state = UserState()
+        state.deposit_window.extend(
+            WindowDeposit(time=t, amount=Decimal("1.00")) for t in times
+        )
+        return state
+
+    def test_keeps_deposit_exactly_30_seconds_old(self):
+        state = self._state_with(0)
+        state.prune_window(now=30)
+        assert _window_times(state) == [0]
+
+    def test_drops_deposit_31_seconds_old(self):
+        state = self._state_with(0)
+        state.prune_window(now=31)
+        assert _window_times(state) == []
+
+    def test_drops_only_expired_prefix(self):
+        state = self._state_with(0, 5, 10, 40)
+        state.prune_window(now=40)
+        assert _window_times(state) == [10, 40]
+
+    def test_empty_window_is_a_no_op(self):
+        state = UserState()
+        state.prune_window(now=1_000)
+        assert _window_times(state) == []
+
+    def test_does_not_touch_streaks(self):
+        state = self._state_with(0)
+        state.deposit_streak = 2
+        state.withdrawal_streak = 1
+        state.prune_window(now=100)
+        assert (state.deposit_streak, state.withdrawal_streak) == (2, 1)
+
+
+class TestWindowDeposit:
+
+    def test_is_immutable(self):
+        deposit = WindowDeposit(time=0, amount=Decimal("10.00"))
+        with pytest.raises(FrozenInstanceError):
+            deposit.amount = Decimal("999.00")
+
+
+class TestStateStore:
+    """Per-user state lookup."""
+
+    def test_creates_fresh_state_for_unknown_user(self):
+        state = StateStore().get_or_create(1)
+        assert state == UserState()
+
+    def test_returns_same_instance_for_same_user(self):
+        store = StateStore()
+        assert store.get_or_create(1) is store.get_or_create(1)
+
+    def test_users_get_independent_state(self):
+        store = StateStore()
+        store.get_or_create(1).observe_withdrawal()
+        assert store.get_or_create(2).withdrawal_streak == 0
+
+    def test_mutations_persist_between_lookups(self):
+        store = StateStore()
+        store.get_or_create(1).observe_deposit(time=0, amount=Decimal("10.00"))
+        assert store.get_or_create(1).last_deposit_amount == Decimal("10.00")
+
+    def test_stores_are_independent(self):
+        """Each app instance gets its own store; tests rely on this."""
+        a, b = StateStore(), StateStore()
+        a.get_or_create(1).observe_withdrawal()
+        assert b.get_or_create(1).withdrawal_streak == 0

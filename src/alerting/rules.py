@@ -34,7 +34,7 @@ def rule_consecutive_withdrawals(event: Event, state: UserState) -> AlertCode | 
 
 
 def rule_consecutive_increasing_deposits(event: Event, state: UserState) -> AlertCode | None:
-    if state.deposit_streak >= CONSECUTIVE_INCREASING_DEPOSIT_COUNT:
+    if event.type == "deposit" and state.deposit_streak >= CONSECUTIVE_INCREASING_DEPOSIT_COUNT:
         return AlertCode.CONSECUTIVE_INCREASING_DEPOSITS
     return None
 

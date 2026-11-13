@@ -4,7 +4,7 @@ Design notes:
 - State is keyed by user_id: rule evaluation never crosses users.
 - The 30-second deposit window is a deque of (time, amount) pairs,
   pruned lazily from the left, giving O(1) amortised eviction.
-- Streak tracking for alerts 30 and 123 uses small, explicit fields
+- Streak tracking for alerts 30 and 300 uses small, explicit fields
   rather than retained full history — each rule only needs the
   minimum to make its next decision.
 """
@@ -65,8 +65,9 @@ class UserState:
         self.withdrawal_streak += 1
 
     def observe_deposit(self, time: int, amount: Decimal) -> None:
-        """Record a deposit event; return value lets the caller evaluate
-        rule 300 against the *pre-update* state first."""
+        """Record a deposit event (rule 123 window, rule 300 streak).
+
+        Resets the withdrawal streak; rules evaluate the post-update state."""
         self.prune_window(time)
         self.deposit_window.append(WindowDeposit(time=time, amount=amount))
         self.withdrawal_streak = 0
@@ -76,12 +77,6 @@ class UserState:
             self.deposit_streak + 1
             if previous is not None and amount > previous
             else 1
-        )
-
-    def _is_increasing_after(self, amount: Decimal) -> bool:
-        return (
-            self.last_deposit_amount is not None
-            and amount > self.last_deposit_amount
         )
 
 
