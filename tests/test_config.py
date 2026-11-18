@@ -82,6 +82,14 @@ class TestApiKey:
         r = secured.post("/event", json=withdraw, headers=good)
         assert r.json()["alert"] is False   # a run of two, not three
 
+    def test_docs_are_hidden_when_secured(self, secured):
+        for path in ("/docs", "/redoc", "/openapi.json"):
+            assert secured.get(path).status_code == 404
+
+    def test_docs_are_served_when_open(self, client):
+        assert client.get("/docs").status_code == 200
+        assert client.get("/openapi.json").status_code == 200
+
     def test_health_needs_no_key(self, secured):
         assert secured.get("/health").status_code == 200
 

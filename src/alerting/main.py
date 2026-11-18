@@ -41,10 +41,13 @@ def _error(
     loc: list[str],
     msg: str,
     headers: dict[str, str] | None = None,
+    ctx: dict[str, int] | None = None,
 ) -> HTTPException:
     """An error in the same shape as FastAPI's 422s, so clients parse one
-    format: {"detail": [{"type", "loc", "msg"}]}."""
-    detail = [{"type": type_, "loc": loc, "msg": msg}]
+    format: {"detail": [{"type", "loc", "msg", "ctx"?}]}."""
+    detail: list[dict[str, object]] = [{"type": type_, "loc": loc, "msg": msg}]
+    if ctx is not None:
+        detail[0]["ctx"] = ctx
     return HTTPException(status_code, detail, headers=headers)
 
 
@@ -61,10 +64,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             logger.warning("ALERTING_API_KEY is not set: /event is unauthenticated")
         yield
 
+    # With a key configured the service is meant to be protected, so
+    # don't publish its schema and docs to unauthenticated callers.
+    docs = settings.api_key is None
     app = FastAPI(
         title="Midnite Event Alerting",
         version=version("midnite-alerting"),
         lifespan=lifespan,
+        docs_url="/docs" if docs else None,
+        redoc_url="/redoc" if docs else None,
+        openapi_url="/openapi.json" if docs else None,
     )
 
     async def require_api_key(
@@ -125,14 +134,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             ) from exc
         except WindowFullError as exc:
             store.account(event.user_id)  # the cap check pruned the window
-            # Event time is assumed to be in seconds, as the brief's
-            # "30-second window" implies.
+            # ctx.retry_at is in event time, so it is right whatever unit
+            # `time` uses; the Retry-After header assumes seconds, as the
+            # brief's "30-second window" implies.
             raise _error(
                 status.HTTP_429_TOO_MANY_REQUESTS,
                 "window_full",
                 ["body", "amount"],
                 str(exc),
                 headers={"Retry-After": str(exc.retry_after)},
+                ctx={"retry_at": event.time + exc.retry_after},
             ) from exc
 
         codes = evaluate(event, state)

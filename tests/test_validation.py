@@ -199,6 +199,7 @@ class TestWindowCap:
         self._deposit(capped, time=5)
         r = self._deposit(capped, time=10)
         assert r.headers["Retry-After"] == "21"
+        assert r.json()["detail"][0]["ctx"] == {"retry_at": 31}
         assert self._deposit(capped, time=31).status_code == 200
 
     def test_429_uses_the_common_error_shape(self, capped):
