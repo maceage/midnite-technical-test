@@ -28,6 +28,16 @@ CONSECUTIVE_INCREASING_DEPOSIT_COUNT = 3
 #: is the CLOSED interval [t - 30, t] — deposits exactly 30 apart stack.
 WINDOW_SECONDS = 30
 
+# --- Input limits ----------------------------------------------------
+
+#: Amounts are money: at most 2 decimal places (pence/cents).
+AMOUNT_DECIMAL_PLACES = 2
+
+#: At most 12 significant digits, i.e. up to 9,999,999,999.99. Bounding
+#: the magnitude keeps window sums far from Decimal overflow, which an
+#: unbounded amount such as "9e999999" would otherwise trigger (500).
+AMOUNT_MAX_DIGITS = 12
+
 # --- Alert codes ------------------------------------------------------
 
 @unique

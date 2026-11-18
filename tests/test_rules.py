@@ -45,9 +45,9 @@ class TestLargeWithdrawal:
         r = post(type="withdraw", amount="150.00", time=2)
         assert r["alert_codes"] == [1100, 30]
 
-    def test_sub_penny_over_threshold_alerts(self, post):
-        """Decimal comparison: 100.001 is strictly over 100."""
-        r = post(type="withdraw", amount="100.001")
+    def test_one_penny_over_threshold_alerts(self, post):
+        """Decimal comparison: 100.01 is strictly over 100."""
+        r = post(type="withdraw", amount="100.01")
         assert r["alert_codes"] == [1100]
 
     def test_each_large_withdrawal_alerts_independently(self, post):

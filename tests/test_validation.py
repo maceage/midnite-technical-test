@@ -71,6 +71,19 @@ class TestSchemaRejection:
         r = client.post("/event", json=body)
         assert r.status_code == 422
 
+    @pytest.mark.parametrize("amount", [
+        "0.001",               # sub-penny
+        "10.005",
+        "10000000000.00",      # 13 digits
+        "9e999999",            # would overflow the window sum
+    ])
+    def test_out_of_range_amounts_return_422(self, client, amount):
+        r = client.post("/event", json={
+            "type": "deposit", "amount": amount, "user_id": 1, "time": 0,
+        })
+        assert r.status_code == 422
+        assert r.json()["detail"][0]["loc"] == ["body", "amount"]
+
     def test_error_detail_names_the_offending_field(self, client):
         r = client.post("/event", json={
             "type": "deposit", "amount": "-1", "user_id": 1, "time": 0,
@@ -87,12 +100,23 @@ class TestSchemaRejection:
 class TestSchemaAcceptance:
     """Valid edge-of-range payloads are accepted."""
 
-    @pytest.mark.parametrize("amount", ["0.01", "0.001", "1e3", "1000000000000.00"])
+    @pytest.mark.parametrize("amount", ["0.01", "1e3", "100.010", "9999999999.99"])
     def test_unusual_but_valid_amounts_are_accepted(self, client, amount):
         r = client.post("/event", json={
             "type": "deposit", "amount": amount, "user_id": 1, "time": 0,
         })
         assert r.status_code == 200
+
+    def test_maximum_amounts_sum_without_overflow(self, client):
+        """Regression: unbounded amounts like "9e999999" overflowed the
+        window sum and returned 500. The largest valid amounts must sum
+        cleanly."""
+        for t in range(3):
+            r = client.post("/event", json={
+                "type": "deposit", "amount": "9999999999.99", "user_id": 1, "time": t,
+            })
+            assert r.status_code == 200
+        assert r.json()["alert_codes"] == [123]
 
     def test_smallest_valid_user_id_and_time(self, client):
         r = client.post("/event", json={
