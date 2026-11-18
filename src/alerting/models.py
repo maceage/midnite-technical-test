@@ -28,8 +28,8 @@ class Event(BaseModel):
       money, and an unbounded magnitude can overflow the window sum.
     - `type` restricted to the two values the brief defines.
     - `user_id` must be a positive integer.
-    - `time` is an int per the spec; monotonicity is assumed, not enforced
-      (out-of-order events are undefined by the brief).
+    - `time` is a non-negative int per the spec. Per-user ordering is
+      enforced in state.py (409), since window pruning depends on it.
     """
 
     model_config = ConfigDict(extra="forbid")

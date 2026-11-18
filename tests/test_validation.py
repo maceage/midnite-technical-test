@@ -134,3 +134,28 @@ class TestSchemaAcceptance:
         assert bad.status_code == 422
         r = post(type="withdraw", amount="1.00", time=2)
         assert r["alert"] is False
+
+
+class TestEventOrdering:
+    """Per-user time must not go backwards; other users are unaffected."""
+
+    def test_earlier_time_for_same_user_returns_409(self, client, post):
+        post(time=10)
+        r = client.post("/event", json={
+            "type": "deposit", "amount": "10.00", "user_id": 1, "time": 9,
+        })
+        assert r.status_code == 409
+
+    def test_rejected_event_does_not_count_towards_streak(self, client, post):
+        post(type="withdraw", amount="1.00", time=10)
+        bad = client.post("/event", json={
+            "type": "withdraw", "amount": "1.00", "user_id": 1, "time": 5,
+        })
+        assert bad.status_code == 409
+        r = post(type="withdraw", amount="1.00", time=11)
+        assert r["alert"] is False  # a run of two, not three
+
+    def test_other_users_have_independent_clocks(self, post):
+        post(time=100, user_id=1)
+        r = post(time=0, user_id=2)
+        assert r["alert"] is False

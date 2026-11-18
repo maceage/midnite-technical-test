@@ -4,7 +4,7 @@ from decimal import Decimal
 import pytest
 
 from alerting.models import Event
-from alerting.state import StateStore, UserState, WindowDeposit
+from alerting.state import OutOfOrderEventError, StateStore, UserState, WindowDeposit
 
 
 def _window_times(state: UserState) -> list[int]:
@@ -125,6 +125,34 @@ class TestObserve:
         state.observe(Event(type="deposit", amount="5", user_id=1, time=3))
         assert _window_times(state) == [3]
         assert state.deposit_streak == 1
+
+
+class TestEventOrdering:
+    """observe() rejects events earlier than the previous one."""
+
+    @staticmethod
+    def _event(type_: str, time: int) -> Event:
+        return Event(type=type_, amount="1", user_id=1, time=time)
+
+    def test_earlier_event_is_rejected(self):
+        state = UserState()
+        state.observe(self._event("deposit", 10))
+        with pytest.raises(OutOfOrderEventError):
+            state.observe(self._event("withdraw", 9))
+
+    def test_rejected_event_leaves_state_untouched(self):
+        state = UserState()
+        state.observe(self._event("deposit", 10))
+        before = repr(state)
+        with pytest.raises(OutOfOrderEventError):
+            state.observe(self._event("deposit", 5))
+        assert repr(state) == before
+
+    def test_equal_time_is_allowed(self):
+        state = UserState()
+        state.observe(self._event("deposit", 10))
+        state.observe(self._event("deposit", 10))
+        assert _window_times(state) == [10, 10]
 
 
 class TestPruneWindow:

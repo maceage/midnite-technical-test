@@ -18,6 +18,10 @@ from alerting.constants import WINDOW_SECONDS
 from alerting.models import Event, EventType
 
 
+class OutOfOrderEventError(ValueError):
+    """An event's time is earlier than the user's previous event."""
+
+
 @dataclass(frozen=True, slots=True)
 class WindowDeposit:
     """A deposit retained for the rolling-window sum (rule 123)."""
@@ -42,6 +46,8 @@ class UserState:
             <= the previous one. Withdrawals do not reset it.
         withdrawal_streak: Length of the current run of consecutive
             withdrawals; any deposit resets it to 0.
+        last_event_time: Time of the user's most recent event (None if
+            none yet), used to reject out-of-order events.
     """
 
     deposit_window: deque[WindowDeposit] = field(
@@ -51,6 +57,7 @@ class UserState:
     last_deposit_amount: Decimal | None = None
     deposit_streak: int = 0
     withdrawal_streak: int = 0
+    last_event_time: int | None = None
 
     def prune_window(self, now: int) -> None:
         """Drop deposits older than WINDOW_SECONDS relative to `now`.
@@ -66,7 +73,18 @@ class UserState:
             self.window_total -= self.deposit_window.popleft().amount
 
     def observe(self, event: Event) -> None:
-        """Record any event, dispatching on its type."""
+        """Record any event, dispatching on its type.
+
+        Raises OutOfOrderEventError, without changing any state, if the
+        event is earlier than the previous one. Window pruning relies on
+        times never going backwards; equal times are allowed.
+        """
+        if self.last_event_time is not None and event.time < self.last_event_time:
+            raise OutOfOrderEventError(
+                f"time {event.time} is earlier than previous event time "
+                f"{self.last_event_time}"
+            )
+        self.last_event_time = event.time
         if event.type == EventType.WITHDRAW:
             self.observe_withdrawal()
         else:
