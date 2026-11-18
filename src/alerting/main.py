@@ -21,7 +21,7 @@ from starlette.middleware.base import RequestResponseEndpoint
 
 from alerting.config import Settings
 from alerting.constants import AlertCode
-from alerting.lock import ProcessLock
+from alerting.lock import STARTUP_WAIT_SECONDS, ProcessLock
 from alerting.metrics import Metrics
 from alerting.models import Event, EventResponse
 from alerting.rules import evaluate
@@ -65,7 +65,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         lock = ProcessLock(settings.lock_file)
-        if not lock.acquire():
+        if not lock.acquire(wait=STARTUP_WAIT_SECONDS):
             # Fail startup: a second worker would hold a separate copy of
             # the state and silently miss alerts.
             raise RuntimeError(

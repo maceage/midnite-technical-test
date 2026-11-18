@@ -1,5 +1,6 @@
 import subprocess
 import sys
+import time
 
 import pytest
 from fastapi.testclient import TestClient
@@ -57,13 +58,33 @@ class TestProcessLock:
         proc.kill()
         proc.wait()
         lock = ProcessLock(path)
-        assert lock.acquire()
+        # Windows frees a dead process's lock shortly after it exits.
+        assert lock.acquire(wait=5)
         lock.release()
+
+    def test_waits_for_a_holder_that_releases(self, tmp_path):
+        path = tmp_path / "a.lock"
+        script = HOLD_LOCK.replace("time.sleep(30)", "time.sleep(0.5)")
+        proc = subprocess.Popen([sys.executable, "-c", script, str(path)],
+                                stdout=subprocess.PIPE, text=True)
+        assert proc.stdout.readline().strip() == "True"
+        lock = ProcessLock(path)
+        assert lock.acquire(wait=10)
+        lock.release()
+        proc.wait()
+
+    def test_gives_up_after_the_wait(self, other_process_holding):
+        start = time.monotonic()
+        assert not ProcessLock(other_process_holding).acquire(wait=0.3)
+        assert 0.3 <= time.monotonic() - start < 3
 
 
 class TestSingleWorkerStartup:
 
-    def test_app_refuses_to_start_when_lock_is_held(self, other_process_holding):
+    def test_app_refuses_to_start_when_lock_is_held(
+        self, other_process_holding, monkeypatch
+    ):
+        monkeypatch.setattr("alerting.main.STARTUP_WAIT_SECONDS", 0.1)
         app = create_app(Settings(lock_file=other_process_holding))
         with pytest.raises(RuntimeError, match="single worker"), TestClient(app):
             pass
