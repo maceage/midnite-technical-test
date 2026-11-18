@@ -19,6 +19,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, status
 
 from alerting.config import Settings
 from alerting.constants import AlertCode
+from alerting.lock import ProcessLock
 from alerting.models import Event, EventResponse
 from alerting.rules import evaluate
 from alerting.state import (
@@ -59,10 +60,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        lock = ProcessLock(settings.lock_file)
+        if not lock.acquire():
+            # Fail startup: a second worker would hold a separate copy of
+            # the state and silently miss alerts.
+            raise RuntimeError(
+                f"another process holds {settings.lock_file}; state is held "
+                "in memory, so run a single worker (no --workers N)"
+            )
         # Logged at startup, after the entry point has configured logging.
         if settings.api_key is None:
             logger.warning("ALERTING_API_KEY is not set: /event is unauthenticated")
-        yield
+        try:
+            yield
+        finally:
+            lock.release()
 
     # With a key configured the service is meant to be protected, so
     # don't publish its schema and docs to unauthenticated callers.

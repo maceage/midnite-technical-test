@@ -6,8 +6,10 @@ differ between deployments. Limit defaults come from constants.py.
 """
 
 import os
+import tempfile
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from alerting.constants import (
     MAX_REMEMBERED_EVENT_IDS,
@@ -35,6 +37,12 @@ class Settings:
     #: If set, POST /event requires a matching X-API-Key header. Unset
     #: keeps the brief's curl example working as written.
     api_key: str | None = field(default=None, repr=False)
+    #: Held for the process's lifetime so only one process serves this
+    #: state (see lock.py). Give each deliberately separate instance on
+    #: a host its own file.
+    lock_file: Path = field(
+        default_factory=lambda: Path(tempfile.gettempdir()) / "midnite-alerting.lock"
+    )
 
     def __post_init__(self) -> None:
         if self.api_key == "":
@@ -56,12 +64,25 @@ class Settings:
         """Build settings from ALERTING_<FIELD> variables, e.g.
         ALERTING_MAX_TRACKED_USERS=5000 or ALERTING_API_KEY=...; unset
         variables keep defaults."""
-        limits = {
-            name: _positive_int(environ, ENV_PREFIX + name.upper())
-            for name in _LIMITS
-            if ENV_PREFIX + name.upper() in environ
-        }
-        return cls(**limits, api_key=environ.get(ENV_PREFIX + "API_KEY"))
+        defaults = cls()
+        lock_file = environ.get(ENV_PREFIX + "LOCK_FILE")
+        return cls(
+            max_tracked_users=_limit(environ, "max_tracked_users", defaults),
+            max_window_deposits=_limit(environ, "max_window_deposits", defaults),
+            max_remembered_event_ids=_limit(
+                environ, "max_remembered_event_ids", defaults
+            ),
+            max_stored_items=_limit(environ, "max_stored_items", defaults),
+            api_key=environ.get(ENV_PREFIX + "API_KEY"),
+            lock_file=Path(lock_file) if lock_file else defaults.lock_file,
+        )
+
+
+def _limit(environ: Mapping[str, str], name: str, defaults: Settings) -> int:
+    var = ENV_PREFIX + name.upper()
+    if var not in environ:
+        return int(getattr(defaults, name))
+    return _positive_int(environ, var)
 
 
 def _positive_int(environ: Mapping[str, str], var: str) -> int:

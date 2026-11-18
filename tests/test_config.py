@@ -29,6 +29,10 @@ class TestSettingsFromEnv:
         assert Settings.from_env({"ALERTING_API_KEY": "s3cret"}).api_key == "s3cret"
         assert Settings.from_env({}).api_key is None
 
+    def test_reads_lock_file(self, tmp_path):
+        path = tmp_path / "x.lock"
+        assert Settings.from_env({"ALERTING_LOCK_FILE": str(path)}).lock_file == path
+
     def test_api_key_is_not_in_repr(self):
         assert "s3cret" not in repr(Settings(api_key="s3cret"))
 
@@ -96,18 +100,19 @@ class TestApiKey:
     def test_no_key_configured_means_open(self, client):
         assert client.post("/event", json=self.BODY).status_code == 200
 
-    def test_startup_warns_when_unauthenticated(self, caplog):
+    def test_startup_warns_when_unauthenticated(self, caplog, tmp_path):
         with (
             caplog.at_level(logging.WARNING, logger="alerting.main"),
-            TestClient(create_app()),
+            TestClient(create_app(Settings(lock_file=tmp_path / "lock"))),
         ):
             pass
         assert "unauthenticated" in caplog.text
 
-    def test_startup_is_quiet_when_secured(self, caplog):
+    def test_startup_is_quiet_when_secured(self, caplog, tmp_path):
+        settings = Settings(api_key="s3cret", lock_file=tmp_path / "lock")
         with (
             caplog.at_level(logging.WARNING, logger="alerting.main"),
-            TestClient(create_app(Settings(api_key="s3cret"))),
+            TestClient(create_app(settings)),
         ):
             pass
         assert "unauthenticated" not in caplog.text
