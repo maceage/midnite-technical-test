@@ -13,14 +13,28 @@ import sys
 from pathlib import Path
 
 
+class LockFileError(RuntimeError):
+    """The lock file can't be opened at all (missing folder, no access)."""
+
+
 class ProcessLock:
     def __init__(self, path: Path) -> None:
         self.path = path
         self._fd: int | None = None
 
     def acquire(self) -> bool:
-        """Take the lock; False if another process holds it."""
-        fd = os.open(self.path, os.O_RDWR | os.O_CREAT, 0o600)
+        """Take the lock; False if another process holds it.
+
+        Raises LockFileError if the file can't be opened, e.g. its folder
+        doesn't exist or another user owns it.
+        """
+        try:
+            fd = os.open(self.path, os.O_RDWR | os.O_CREAT, 0o600)
+        except OSError as exc:
+            raise LockFileError(
+                f"cannot open lock file {self.path}: {exc.strerror}; set "
+                "ALERTING_LOCK_FILE to a writable path"
+            ) from exc
         try:
             if sys.platform == "win32":
                 import msvcrt

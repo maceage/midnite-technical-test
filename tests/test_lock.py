@@ -5,7 +5,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from alerting.config import Settings
-from alerting.lock import ProcessLock
+from alerting.lock import LockFileError, ProcessLock
 from alerting.main import create_app
 
 HOLD_LOCK = """
@@ -41,6 +41,11 @@ class TestProcessLock:
         assert lock.acquire()
         lock.release()
 
+    def test_unopenable_path_raises_a_clear_error(self, tmp_path):
+        missing = tmp_path / "no-such-folder" / "a.lock"
+        with pytest.raises(LockFileError, match="ALERTING_LOCK_FILE"):
+            ProcessLock(missing).acquire()
+
     def test_second_holder_is_refused(self, other_process_holding):
         assert not ProcessLock(other_process_holding).acquire()
 
@@ -61,6 +66,14 @@ class TestSingleWorkerStartup:
     def test_app_refuses_to_start_when_lock_is_held(self, other_process_holding):
         app = create_app(Settings(lock_file=other_process_holding))
         with pytest.raises(RuntimeError, match="single worker"), TestClient(app):
+            pass
+
+    def test_app_startup_reports_unopenable_lock_file(self, tmp_path):
+        settings = Settings(lock_file=tmp_path / "no-such-folder" / "a.lock")
+        with (
+            pytest.raises(LockFileError, match="cannot open lock file"),
+            TestClient(create_app(settings)),
+        ):
             pass
 
     def test_lock_is_released_on_shutdown(self, tmp_path):
