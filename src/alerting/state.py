@@ -10,6 +10,7 @@ Design notes:
   minimum to make its next decision.
 """
 
+import logging
 from collections import OrderedDict, deque
 from dataclasses import dataclass, field
 from decimal import Decimal
@@ -22,6 +23,8 @@ from alerting.constants import (
     AlertCode,
     EventType,
 )
+
+logger = logging.getLogger(__name__)
 
 
 class OutOfOrderEventError(ValueError):
@@ -91,6 +94,11 @@ class UserState:
         while self.deposit_window and self.deposit_window[0].time < cutoff:
             self.window_total -= self.deposit_window.popleft().amount
 
+    @property
+    def stored_items(self) -> int:
+        """Deposits plus remembered event_ids: what the store budgets."""
+        return len(self.deposit_window) + len(self.recent_events)
+
     def codes_for(self, event_id: str) -> list[AlertCode] | None:
         """Codes previously returned for `event_id`, or None if unseen."""
         return self.recent_events.get(event_id)
@@ -158,16 +166,25 @@ class StateStore:
     threadpool and a lock would become mandatory — noted so the choice
     is visible rather than accidental.
 
-    Holds at most `settings.max_tracked_users` users, evicting the least
-    recently active one when a new user would exceed it.
+    Bounds memory two ways, evicting the least recently active users
+    (with a log line) to stay within both:
+    - at most `settings.max_tracked_users` users;
+    - at most `settings.max_stored_items` deposits plus remembered ids
+      in total, checked by `account()` after each event.
     """
 
     def __init__(self, settings: Settings | None = None) -> None:
         self._settings = settings or Settings()
         self._users: OrderedDict[int, UserState] = OrderedDict()
+        self._sizes: dict[int, int] = {}
+        self._stored_items = 0
 
     def __len__(self) -> int:
         return len(self._users)
+
+    @property
+    def stored_items(self) -> int:
+        return self._stored_items
 
     def get_or_create(self, user_id: int) -> UserState:
         state = self._users.get(user_id)
@@ -178,7 +195,30 @@ class StateStore:
             )
             self._users[user_id] = state
             if len(self._users) > self._settings.max_tracked_users:
-                self._users.popitem(last=False)
+                self._evict_oldest("max_tracked_users")
         else:
             self._users.move_to_end(user_id)
         return state
+
+    def account(self, user_id: int) -> None:
+        """Re-count `user_id`'s stored items after an event, then evict
+        other users, least recently active first, while over budget.
+
+        The user just processed is the most recent, so is never chosen
+        while anyone else remains; Settings guarantees they fit alone.
+        """
+        size = self._users[user_id].stored_items
+        self._stored_items += size - self._sizes.get(user_id, 0)
+        self._sizes[user_id] = size
+        while self._stored_items > self._settings.max_stored_items:
+            self._evict_oldest("max_stored_items")
+
+    def _evict_oldest(self, reason: str) -> None:
+        user_id, _ = self._users.popitem(last=False)
+        self._stored_items -= self._sizes.pop(user_id, 0)
+        # Their streaks, window and remembered event_ids are lost: their
+        # next event starts fresh, and a late retry would count again.
+        logger.info(
+            "user evicted",
+            extra={"fields": {"user_id": user_id, "reason": reason}},
+        )

@@ -62,6 +62,14 @@ MAX_WINDOW_DEPOSITS = 1000
 #: their next event starts fresh. Bounds memory in a long-running process.
 MAX_TRACKED_USERS = 100_000
 
+#: Most deposits plus remembered event_ids held across ALL users. The
+#: per-user caps multiply by the user cap (100k x 2k items ~ 50 GB), so
+#: they alone don't bound memory; this does. Measured cost is ~200-400
+#: bytes per item and ~1 KB per user, so the defaults bound worst-case
+#: state at roughly 0.5 GB. Beyond it, least recently active users are
+#: evicted until back under budget.
+MAX_STORED_ITEMS = 1_000_000
+
 # --- Idempotency -----------------------------------------------------
 
 #: How many recent event_ids are remembered per user for de-duplicating

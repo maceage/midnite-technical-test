@@ -1,3 +1,4 @@
+import logging
 from dataclasses import FrozenInstanceError
 from decimal import Decimal
 
@@ -306,6 +307,15 @@ class TestStateStore:
         assert store.get_or_create(1).withdrawal_streak == 1
         assert store.get_or_create(2).withdrawal_streak == 0  # fresh
 
+    def test_eviction_is_logged(self, caplog):
+        store = StateStore(Settings(max_tracked_users=1))
+        store.get_or_create(1)
+        with caplog.at_level(logging.INFO, logger="alerting.state"):
+            store.get_or_create(2)
+        [record] = caplog.records
+        assert record.getMessage() == "user evicted"
+        assert record.fields == {"user_id": 1, "reason": "max_tracked_users"}
+
     def test_new_users_get_the_configured_caps(self):
         settings = Settings(max_window_deposits=2, max_remembered_event_ids=3)
         state = StateStore(settings).get_or_create(1)
@@ -316,3 +326,68 @@ class TestStateStore:
         a, b = StateStore(), StateStore()
         a.get_or_create(1).observe_withdrawal()
         assert b.get_or_create(1).withdrawal_streak == 0
+
+
+class TestStoredItemBudget:
+    """The store-wide budget on deposits plus remembered event_ids."""
+
+    @staticmethod
+    def _store(budget: int) -> StateStore:
+        return StateStore(Settings(
+            max_window_deposits=2, max_remembered_event_ids=2,
+            max_stored_items=budget,
+        ))
+
+    @staticmethod
+    def _deposit(store: StateStore, user_id: int, time: int = 0) -> None:
+        store.get_or_create(user_id).observe_deposit(time, Decimal("1"))
+        store.account(user_id)
+
+    def test_counts_items_across_users(self):
+        store = self._store(10)
+        self._deposit(store, 1)
+        self._deposit(store, 1)
+        self._deposit(store, 2)
+        store.get_or_create(2).remember("a", [])
+        store.account(2)
+        assert store.stored_items == 4
+
+    def test_pruning_is_credited_back(self):
+        store = self._store(10)
+        self._deposit(store, 1, time=0)
+        self._deposit(store, 1, time=0)
+        self._deposit(store, 1, time=31)   # prunes both earlier deposits
+        assert store.stored_items == 1
+
+    def test_evicts_least_recently_active_until_within_budget(self, caplog):
+        store = self._store(4)
+        for user_id in (1, 2):
+            self._deposit(store, user_id)
+            self._deposit(store, user_id)
+        with caplog.at_level(logging.INFO, logger="alerting.state"):
+            self._deposit(store, 3)          # 5 items > 4: evict user 1
+        assert store.stored_items == 3
+        assert len(store) == 2
+        assert store.get_or_create(1).stored_items == 0   # fresh
+        assert caplog.records[0].fields == {
+            "user_id": 1, "reason": "max_stored_items",
+        }
+
+    def test_never_evicts_the_current_user(self):
+        store = self._store(4)
+        self._deposit(store, 1)
+        self._deposit(store, 1)
+        state = store.get_or_create(1)
+        state.remember("a", [])
+        state.remember("b", [])
+        store.account(1)
+        assert store.stored_items == 4
+        assert len(store) == 1
+
+
+class TestSettingsValidation:
+
+    def test_budget_must_fit_one_user_at_caps(self):
+        with pytest.raises(ValueError, match="max_stored_items"):
+            Settings(max_window_deposits=5, max_remembered_event_ids=5,
+                     max_stored_items=9)

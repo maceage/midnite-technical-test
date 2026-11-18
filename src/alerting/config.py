@@ -11,6 +11,7 @@ from dataclasses import dataclass
 
 from alerting.constants import (
     MAX_REMEMBERED_EVENT_IDS,
+    MAX_STORED_ITEMS,
     MAX_TRACKED_USERS,
     MAX_WINDOW_DEPOSITS,
 )
@@ -23,12 +24,21 @@ class Settings:
     max_tracked_users: int = MAX_TRACKED_USERS
     max_window_deposits: int = MAX_WINDOW_DEPOSITS
     max_remembered_event_ids: int = MAX_REMEMBERED_EVENT_IDS
+    max_stored_items: int = MAX_STORED_ITEMS
 
     def __post_init__(self) -> None:
         for name in ("max_tracked_users", "max_window_deposits",
-                     "max_remembered_event_ids"):
+                     "max_remembered_event_ids", "max_stored_items"):
             if getattr(self, name) < 1:
                 raise ValueError(f"{name} must be at least 1")
+        # One user at their caps must fit, or the budget could only be
+        # met by evicting the user whose event is being processed.
+        per_user = self.max_window_deposits + self.max_remembered_event_ids
+        if self.max_stored_items < per_user:
+            raise ValueError(
+                "max_stored_items must be at least max_window_deposits + "
+                f"max_remembered_event_ids ({per_user})"
+            )
 
     @classmethod
     def from_env(cls, environ: Mapping[str, str] = os.environ) -> "Settings":

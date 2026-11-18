@@ -53,6 +53,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except OutOfOrderEventError as exc:
             raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
         except WindowFullError as exc:
+            store.account(event.user_id)  # the cap check pruned the window
             raise HTTPException(
                 status.HTTP_429_TOO_MANY_REQUESTS, str(exc)
             ) from exc
@@ -60,6 +61,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         codes = evaluate(event, state)
         if event.event_id is not None:
             state.remember(event.event_id, codes)
+        store.account(event.user_id)
         if codes:
             # The response alone is not a durable record of an alert.
             logger.warning(
