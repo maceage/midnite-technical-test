@@ -4,7 +4,10 @@ Each class pins one alert code's documented interpretation; the rule
 functions themselves are unit-tested in test_rules.py.
 """
 
+import json
 import logging
+
+from alerting.log import JsonFormatter
 
 
 class TestLargeWithdrawal:
@@ -378,9 +381,22 @@ class TestOperational:
         with caplog.at_level(logging.WARNING, logger="alerting.main"):
             post(type="withdraw", amount="150.00", time=7, user_id=9)
         [record] = caplog.records
-        assert record.getMessage() == (
-            "alert user_id=9 time=7 type=withdraw amount=150.00 codes=[1100]"
-        )
+        assert record.getMessage() == "alert"
+        assert record.fields == {
+            "user_id": 9, "time": 7, "type": "withdraw",
+            "amount": "150.00", "codes": [1100],
+        }
+
+    def test_alert_log_renders_as_json(self, post, caplog):
+        with caplog.at_level(logging.WARNING, logger="alerting.main"):
+            post(type="withdraw", amount="150.00", time=7, user_id=9)
+        line = json.loads(JsonFormatter().format(caplog.records[0]))
+        assert line["level"] == "WARNING"
+        assert line["message"] == "alert"
+        assert line["codes"] == [1100]
+        assert line["time"] == 7  # event time, distinct from the timestamp
+        assert "timestamp" in line
+        assert line["amount"] == "150.00"
 
     def test_no_log_when_nothing_fires(self, post, caplog):
         with caplog.at_level(logging.WARNING, logger="alerting.main"):

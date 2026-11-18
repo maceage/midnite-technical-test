@@ -13,6 +13,7 @@ from importlib.metadata import version
 from fastapi import FastAPI, HTTPException, status
 
 from alerting.constants import AlertCode
+from alerting.log import configure_logging
 from alerting.models import Event, EventResponse
 from alerting.rules import evaluate
 from alerting.state import OutOfOrderEventError, StateStore, WindowFullError
@@ -58,12 +59,16 @@ def create_app(store: StateStore) -> FastAPI:
         if codes:
             # The response alone is not a durable record of an alert.
             logger.warning(
-                "alert user_id=%d time=%d type=%s amount=%s codes=%s",
-                event.user_id,
-                event.time,
-                event.type,
-                event.amount,
-                [int(c) for c in codes],
+                "alert",
+                extra={
+                    "fields": {
+                        "user_id": event.user_id,
+                        "time": event.time,
+                        "type": str(event.type),
+                        "amount": str(event.amount),
+                        "codes": [int(c) for c in codes],
+                    }
+                },
             )
 
         return _response(event.user_id, codes)
@@ -75,4 +80,5 @@ def create_app(store: StateStore) -> FastAPI:
     return app
 
 
+configure_logging()
 app = create_app(StateStore())
