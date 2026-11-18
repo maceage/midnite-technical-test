@@ -7,7 +7,11 @@ functions themselves are unit-tested in test_rules.py.
 import json
 import logging
 
+from fastapi.testclient import TestClient
+
+from alerting.config import Settings
 from alerting.log import JsonFormatter
+from alerting.main import create_app
 
 
 class TestLargeWithdrawal:
@@ -382,6 +386,30 @@ class TestIdempotency:
         """150.0 and 150.00 are the same amount, so this is a retry."""
         first = post(type="withdraw", amount="150.00", time=0, event_id="a")
         assert post(type="withdraw", amount="150.0", time=0, event_id="a") == first
+
+    def test_retry_of_forgotten_id_explains_the_409(self):
+        client = TestClient(create_app(Settings(max_remembered_event_ids=1)))
+
+        def send(event_id, time):
+            return client.post("/event", json={
+                "type": "deposit", "amount": "1.00", "user_id": 1,
+                "time": time, "event_id": event_id,
+            })
+
+        send("a", 0)
+        send("b", 5)                       # "a" is forgotten
+        r = send("a", 0)
+        assert r.status_code == 409
+        [error] = r.json()["detail"]
+        assert error["type"] == "out_of_order"
+        assert "no longer remembered" in error["msg"]
+
+    def test_out_of_order_without_event_id_has_no_retry_hint(self, client, post):
+        post(time=5)
+        r = client.post("/event", json={
+            "type": "deposit", "amount": "1.00", "user_id": 1, "time": 0,
+        })
+        assert "remembered" not in r.json()["detail"][0]["msg"]
 
     def test_retry_is_not_logged_again(self, post, caplog):
         with caplog.at_level(logging.WARNING, logger="alerting.main"):

@@ -112,8 +112,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         try:
             state.observe(event.type, event.time, event.amount)
         except OutOfOrderEventError as exc:
+            msg = str(exc)
+            if event.event_id is not None:
+                # Only recent ids are remembered, so a very late retry
+                # looks like a new, out-of-order event.
+                msg += (
+                    "; if this is a retry, its event_id is no longer "
+                    "remembered and the event cannot be replayed"
+                )
             raise _error(
-                status.HTTP_409_CONFLICT, "out_of_order", ["body", "time"], str(exc)
+                status.HTTP_409_CONFLICT, "out_of_order", ["body", "time"], msg
             ) from exc
         except WindowFullError as exc:
             store.account(event.user_id)  # the cap check pruned the window
