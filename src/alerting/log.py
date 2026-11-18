@@ -4,10 +4,14 @@ Alert records carry their data in a `fields` dict (passed via `extra`)
 so they can be indexed by log tooling rather than parsed from text.
 Amounts are logged deliberately: an alert can't be investigated
 without them, and the record holds no names or contact details.
+
+LOGGING_CONFIG is applied by the server entry point (`python -m
+alerting`), not on import, so importing the app has no side effects.
 """
 
 import json
 import logging
+from typing import Any
 
 
 class JsonFormatter(logging.Formatter):
@@ -24,12 +28,25 @@ class JsonFormatter(logging.Formatter):
         return json.dumps(payload)
 
 
-def configure_logging() -> None:
-    """Send the package's logs to stderr as JSON, once."""
-    logger = logging.getLogger("alerting")
-    if logger.handlers:
-        return
-    handler = logging.StreamHandler()
-    handler.setFormatter(JsonFormatter())
-    logger.addHandler(handler)
-    logger.setLevel(logging.INFO)
+def _json_logger() -> dict[str, Any]:
+    return {"handlers": ["stderr"], "level": "INFO", "propagate": False}
+
+
+#: dictConfig for the app's and uvicorn's loggers, all as JSON on stderr.
+LOGGING_CONFIG: dict[str, Any] = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "formatters": {"json": {"()": JsonFormatter}},
+    "handlers": {
+        "stderr": {
+            "class": "logging.StreamHandler",
+            "formatter": "json",
+            "stream": "ext://sys.stderr",
+        },
+    },
+    "loggers": {
+        "alerting": _json_logger(),
+        "uvicorn": _json_logger(),
+        "uvicorn.access": _json_logger(),
+    },
+}

@@ -3,7 +3,7 @@
 Glue only: parse (Pydantic), mutate state, evaluate rules, respond.
 No business logic lives here by design.
 
-Run with: uvicorn alerting.main:app --port 5000
+Run with: python -m alerting   (JSON logs; see __main__.py)
 (the module exposes an instance configured from the environment; tests
 build their own with the factory)
 """
@@ -15,7 +15,6 @@ from fastapi import FastAPI, HTTPException, status
 
 from alerting.config import Settings
 from alerting.constants import AlertCode
-from alerting.log import configure_logging
 from alerting.models import Event, EventResponse
 from alerting.rules import evaluate
 from alerting.state import (
@@ -125,5 +124,4 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     return app
 
 
-configure_logging()
 app = create_app(Settings.from_env())
