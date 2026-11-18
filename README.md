@@ -14,7 +14,8 @@ Calls* below, covers everything the brief asks for.
 
 **Beyond the brief**, added after reviewing what would break in production.
 Each extra is optional or invisible to a client that sends exactly the
-brief's payload, so the brief's curl example behaves as specified:
+brief's payload, so the brief's curl example behaves as specified. How to
+run and configure them is in [docs/OPERATIONS.md](docs/OPERATIONS.md).
 
 | Extra | Why | Where |
 |---|---|---|
@@ -56,55 +57,26 @@ curl -XPOST http://127.0.0.1:5000/event -H 'Content-Type: application/json' \
   -d '{"type": "deposit", "amount": "42.00", "user_id": 1, "time": 0}'
 ```
 
-Interactive API docs are at `http://127.0.0.1:5000/docs` (generated from
-the Pydantic models; hidden when an API key is set). `GET /health` returns
-`{"status": "ok"}`; `GET /metrics` serves Prometheus-format counters. CI
-(`.github/workflows/ci.yml`) runs ruff, mypy and pytest on every push.
+Interactive API docs are at `http://127.0.0.1:5000/docs`. CI
+(`.github/workflows/ci.yml`) runs ruff, mypy and pytest on Python 3.12 and
+3.15, on Linux and Windows.
 
-Run a **single process only**: state lives in memory, so the app takes a
-lock at startup and refuses to start a second worker (`uvicorn --workers
-N` fails fast rather than silently splitting state).
-
-### Configuration
-
-All optional, read from the environment at startup:
-
-| Variable | Default | Meaning |
-|---|---|---|
-| `HOST`, `PORT` | `127.0.0.1`, `5000` | Listen address |
-| `ALERTING_API_KEY` | unset | If set, `POST /event` and `/metrics` require a matching `X-API-Key` header (401 otherwise). Unset leaves them open, with a startup warning |
-| `ALERTING_ALLOW_UNAUTHENTICATED` | unset | Without an API key, `python -m alerting` only listens on loopback; set to `1` to listen elsewhere anyway |
-| `ALERTING_LOCK_FILE` | `<tmp>/midnite-alerting.lock` | Single-process lock; give each deliberately separate instance on a host its own |
-| `ALERTING_MAX_TRACKED_USERS` | 100,000 | Users held in memory |
-| `ALERTING_MAX_WINDOW_DEPOSITS` | 1,000 | Deposits one user may have in a 30-second window (429 beyond) |
-| `ALERTING_MAX_REMEMBERED_EVENT_IDS` | 1,000 | Recent `event_id`s remembered per user |
-| `ALERTING_MAX_STORED_ITEMS` | 1,000,000 | Deposits plus remembered ids across all users |
-
-Rule thresholds (100, 200, 3, 30 seconds) are business rules, so they are
-fixed in `constants.py` rather than configurable.
-
-An event may include an optional `event_id` (1–64 characters) to make
-retries safe:
-
-```bash
-curl -XPOST http://127.0.0.1:5000/event -H 'Content-Type: application/json' \
-  -d '{"type": "withdraw", "amount": "150.00", "user_id": 1, "time": 5, "event_id": "abc-123"}'
-```
+`python -m alerting` is the supported way to start the service, and it
+must run as a **single process on one host** — state lives in memory.
+See [docs/OPERATIONS.md](docs/OPERATIONS.md) for why, and for
+configuration, retries, error responses, memory limits and metrics.
 
 ## Design Overview
 
 - **`models.py`** — Pydantic request/response schemas. All input validation happens here, declaratively.
-- **`state.py`** — in-memory per-user state: streak counters, a rolling deposit window with a running total, the last event time and recent event ids; plus the store that holds users within the memory limits. All mutation lives here.
+- **`state.py`** — in-memory per-user state: streak counters and a rolling deposit window with a running total (plus, for the extras, the last event time, recent event ids, and the store's memory limits). All mutation lives here.
 - **`rules.py`** — pure functions, `(event, state) -> alert code | None`. Rules never mutate state, so each is independently unit-testable.
-- **`constants.py`** — event types, rule thresholds, input limits, default capacity limits and alert codes, with interpretation decisions documented beside them.
-- **`config.py`** — the capacity limits and API key, read from environment variables.
-- **`log.py`** — JSON log formatting and the logging config.
-- **`metrics.py`** — Prometheus-format counters and gauges.
-- **`lock.py`** — the single-process lock.
-- **`main.py`** — glue only: authenticate, parse, de-duplicate, observe, evaluate, log, count, respond.
-- **`__main__.py`** — the server entry point, including the refusal to listen publicly without a key.
+- **`constants.py`** — rule thresholds and alert codes, with interpretation decisions documented beside them.
+- **`main.py`** — glue only: parse, observe, evaluate, respond.
 
-The `/event` flow: check the API key → Pydantic validates → a repeated `event_id` returns its earlier response (or 409 if the payload differs) → `UserState.observe()` checks ordering and the window cap, then updates state → every rule is evaluated against post-update state → the store re-counts its memory budget → fired codes are logged and returned. One event may trigger several codes.
+The extras live in `config.py`, `lock.py`, `log.py`, `metrics.py` and `__main__.py`.
+
+The `/event` flow: Pydantic validates → `UserState.observe()` updates the user's state → every rule is evaluated against post-update state → fired codes are returned. One event may trigger several codes.
 
 ## Key Decisions
 
@@ -114,33 +86,11 @@ The `/event` flow: check the API key → Pydantic validates → a repeated `even
 
 **Per-user isolation.** All state is keyed by `user_id`. Events from different users interleave freely without affecting each other's streaks, windows or clocks.
 
-**Bounded memory.** Per-user caps alone don't bound memory, because they multiply by the number of users (100,000 users × 2,000 items is ~50 GB). So the store also enforces a total: at most 1,000,000 deposits plus remembered ids across all users. With every default limit full and every item at its largest, state measures 401 MiB (`scripts/measure_memory.py`). Over either the user or item limit, the least recently active users are evicted, and each eviction is logged. An evicted user's streaks, window and remembered ids are lost, so their next event starts fresh and a late retry would count again — a small loss of alert recall traded for bounded memory. A deposit beyond the per-user window cap gets 429 (code 123 fires long before that).
-
-**Retries.** The brief's payload has no id, so a client retrying after a timeout would have its event counted twice — enough to fire code 30 falsely. With an optional `event_id`, a repeat of one of the user's last 1,000 ids returns the original response and changes nothing. A reused id with a *different* payload (type, time or amount) gets 409, since that's a client bug, not a retry. Amounts compare by value, so `150.0` and `150.00` match.
-
-**Authentication.** With `ALERTING_API_KEY` set, `/event` and `/metrics` require a matching `X-API-Key` header, compared in constant time, and the API docs are not served. It's off by default so the brief's curl example works unchanged on `127.0.0.1`; startup logs a warning when it's off, and `python -m alerting` refuses to listen on any non-loopback address without a key unless `ALERTING_ALLOW_UNAUTHENTICATED=1`. `/health` is always open.
-
-**Single process.** All state is in this process's memory, so a second worker would hold a separate copy and miss alerts. At startup the app takes an exclusive OS lock on `ALERTING_LOCK_FILE` and fails if another process holds it; with `uvicorn --workers 2` the second worker fails and uvicorn stops. The OS frees the lock if the process dies.
-
 **Concurrency.** The handler is `async def` and does only in-memory CPU work with no `await`, so all store access happens on the event-loop thread and no lock is needed. If handlers were `def`, FastAPI would run them in a threadpool and the store would need a `threading.Lock`.
 
-**Errors share one shape.** Every rejection uses FastAPI's 422 format, `{"detail": [{"type", "loc", "msg"}]}`, so clients parse one structure:
+**Production extras.** Retries by `event_id`, per-user ordering, memory limits, authentication, the single-process lock, a common error format, JSON logs and metrics are described in [docs/OPERATIONS.md](docs/OPERATIONS.md).
 
-| Status | `type` | When |
-|---|---|---|
-| 422 | Pydantic's (e.g. `greater_than`) | Malformed JSON or schema violation |
-| 401 | `invalid_api_key` | Missing or wrong `X-API-Key` (only when a key is configured) |
-| 409 | `out_of_order` | `time` earlier than the user's previous event (with an `event_id`, the message notes it may be a retry of an id no longer remembered) |
-| 409 | `event_id_reused` | Known `event_id` with a different payload |
-| 429 | `window_full` | Deposit beyond the window cap; `ctx.retry_at` gives the event time when a slot frees, and `Retry-After` the same in seconds |
-
-Rejected events never change state.
-
-**Observability.** `/metrics` counts `/event` responses by status (401s and 422s included), alert codes fired and evictions by limit, and reports tracked users and stored items. It is written by hand to avoid a client-library dependency.
-
-**Logs are JSON.** `python -m alerting` sends the app's and uvicorn's logs to stderr as one JSON object per line. Each alert is logged at WARNING with user_id, event_id, time, type, amount and codes. Amounts are included deliberately: an alert can't be investigated without them, and no personal details are logged. Logging is configured by the entry point, not on import.
-
-**Testing.** Example tests pin each documented interpretation at its boundary. Two Hypothesis property tests check every response against a brute-force reference model that re-scans full history: one for the four rules, and one that also mixes in retries, changed retries, backwards times and the window cap. Both were confirmed to catch deliberate off-by-one changes in every rule and limit.
+**Testing.** Example tests pin each documented interpretation at its boundary. Two Hypothesis property tests check every response against a brute-force reference model that re-scans full history: one for the four rules, and one that also mixes in retries, changed retries, backwards times and the window cap. Both were confirmed to catch deliberate off-by-one changes in every rule and limit. A memory test guards the documented worst case.
 
 ## Assumptions and Ambiguity Calls
 
@@ -163,10 +113,10 @@ made, each pinned by a named test:
 ## Limitations and What I'd Change Next
 
 - Restart clears all state. The fix is replaying the event stream, which the derive-state-from-events design already permits.
-- Single process only. Scaling out would need a shared store or sticky routing by `user_id`.
+- One process on one host only. The lock stops extra workers on a host but can't see other replicas or containers, which would silently split state. Scaling out would need a shared store or sticky routing by `user_id`.
+- Only `python -m alerting` enforces the API-key check for public addresses; starting uvicorn directly bypasses it.
 - Ordering is enforced per user, not globally, which is all the rules need.
 - A single shared API key; per-client keys or mTLS would be the next step.
-- Separate instances on one host need their own `ALERTING_LOCK_FILE`.
 
 ## Challenges Encountered
 
