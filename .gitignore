@@ -28,6 +28,7 @@ htmlcov/
 .coverage
 .coverage.*
 .pytest_cache/
+.hypothesis/
 
 # Type checkers
 .mypy_cache/
