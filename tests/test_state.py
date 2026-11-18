@@ -3,6 +3,7 @@ from decimal import Decimal
 
 import pytest
 
+from alerting.models import Event
 from alerting.state import StateStore, UserState, WindowDeposit
 
 
@@ -16,6 +17,7 @@ class TestFreshState:
     def test_defaults(self):
         state = UserState()
         assert list(state.deposit_window) == []
+        assert state.window_total == 0
         assert state.last_deposit_amount is None
         assert state.deposit_streak == 0
         assert state.withdrawal_streak == 0
@@ -96,11 +98,33 @@ class TestObserveDeposit:
         state.observe_deposit(time=2, amount=Decimal(second))
         assert state.deposit_streak == 1
 
+    def test_adds_to_running_total(self):
+        state = UserState()
+        state.observe_deposit(time=0, amount=Decimal("10.00"))
+        state.observe_deposit(time=1, amount=Decimal("0.01"))
+        assert state.window_total == Decimal("10.01")
+
     def test_prunes_before_appending(self):
         state = UserState()
         state.observe_deposit(time=0, amount=Decimal("10.00"))
         state.observe_deposit(time=31, amount=Decimal("10.00"))
         assert _window_times(state) == [31]
+
+
+class TestObserve:
+    """observe() dispatches on event type."""
+
+    def test_withdraw_event_advances_withdrawal_streak(self):
+        state = UserState()
+        state.observe(Event(type="withdraw", amount="1", user_id=1, time=0))
+        assert state.withdrawal_streak == 1
+        assert list(state.deposit_window) == []
+
+    def test_deposit_event_feeds_window(self):
+        state = UserState()
+        state.observe(Event(type="deposit", amount="5", user_id=1, time=3))
+        assert _window_times(state) == [3]
+        assert state.deposit_streak == 1
 
 
 class TestPruneWindow:
@@ -112,6 +136,7 @@ class TestPruneWindow:
         state.deposit_window.extend(
             WindowDeposit(time=t, amount=Decimal("1.00")) for t in times
         )
+        state.window_total = Decimal(len(times))
         return state
 
     def test_keeps_deposit_exactly_30_seconds_old(self):
@@ -128,6 +153,11 @@ class TestPruneWindow:
         state = self._state_with(0, 5, 10, 40)
         state.prune_window(now=40)
         assert _window_times(state) == [10, 40]
+
+    def test_pruning_subtracts_from_running_total(self):
+        state = self._state_with(0, 5, 10, 40)
+        state.prune_window(now=40)
+        assert state.window_total == Decimal("2")
 
     def test_empty_window_is_a_no_op(self):
         state = UserState()

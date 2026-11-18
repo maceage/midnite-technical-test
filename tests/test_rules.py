@@ -9,7 +9,7 @@ from alerting.rules import (
     rule_high_deposit_total_in_window,
     rule_large_withdrawal,
 )
-from alerting.state import UserState, WindowDeposit
+from alerting.state import UserState
 
 
 def _event(type_: str = "deposit", amount: str = "10.00", time: int = 0) -> Event:
@@ -385,28 +385,30 @@ class TestRuleFunctions:
 
     def test_window_total_sums_retained_deposits(self):
         state = UserState()
-        state.deposit_window.extend([
-            WindowDeposit(time=0, amount=Decimal("100.00")),
-            WindowDeposit(time=1, amount=Decimal("100.01")),
-        ])
+        state.observe_deposit(time=0, amount=Decimal("100.00"))
+        state.observe_deposit(time=1, amount=Decimal("100.01"))
         assert (
             rule_high_deposit_total_in_window(_event(time=1), state)
             is AlertCode.HIGH_DEPOSITS_IN_WINDOW
         )
 
     def test_evaluate_does_not_mutate_state(self):
-        state = UserState(withdrawal_streak=3, deposit_streak=3)
-        state.deposit_window.append(WindowDeposit(time=0, amount=Decimal("250")))
+        state = UserState()
+        state.observe_deposit(time=0, amount=Decimal("250"))
+        state.withdrawal_streak = state.deposit_streak = 3
         before = (
             list(state.deposit_window),
+            state.window_total,
             state.last_deposit_amount,
             state.deposit_streak,
             state.withdrawal_streak,
         )
+        assert evaluate(_event("deposit", "250"), state) == [30, 300, 123]
         evaluate(_event("withdraw", "150.00"), state)
         evaluate(_event("deposit", "50.00"), state)
         after = (
             list(state.deposit_window),
+            state.window_total,
             state.last_deposit_amount,
             state.deposit_streak,
             state.withdrawal_streak,

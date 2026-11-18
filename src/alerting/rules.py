@@ -57,8 +57,7 @@ def rule_high_deposit_total_in_window(
 ) -> AlertCode | None:
     if event.type != EventType.DEPOSIT:
         return None
-    total = sum(d.amount for d in state.deposit_window)
-    if total > WINDOW_DEPOSIT_TOTAL_THRESHOLD:
+    if state.window_total > WINDOW_DEPOSIT_TOTAL_THRESHOLD:
         return AlertCode.HIGH_DEPOSITS_IN_WINDOW
     return None
 

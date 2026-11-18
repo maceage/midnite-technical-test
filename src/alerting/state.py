@@ -3,7 +3,8 @@
 Design notes:
 - State is keyed by user_id: rule evaluation never crosses users.
 - The 30-second deposit window is a deque of (time, amount) pairs,
-  pruned lazily from the left, giving O(1) amortised eviction.
+  pruned lazily from the left, giving O(1) amortised eviction. A
+  running total is kept alongside it so rule 123 never re-sums.
 - Streak tracking for alerts 30 and 300 uses small, explicit fields
   rather than retained full history — each rule only needs the
   minimum to make its next decision.
@@ -14,6 +15,7 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 
 from alerting.constants import WINDOW_SECONDS
+from alerting.models import Event, EventType
 
 
 @dataclass(frozen=True, slots=True)
@@ -31,6 +33,8 @@ class UserState:
     Attributes:
         deposit_window: Deposits within the last 30s (rule 123),
             oldest-first; pruned on each deposit before evaluation.
+        window_total: Sum of the amounts in `deposit_window`, maintained
+            incrementally on append and prune.
         last_deposit_amount: Amount of the most recent deposit
             (None if none yet) — the "previous deposit" for rule 300.
         deposit_streak: Length of the current run of strictly
@@ -43,6 +47,7 @@ class UserState:
     deposit_window: deque[WindowDeposit] = field(
         default_factory=lambda: deque()
     )
+    window_total: Decimal = Decimal("0")
     last_deposit_amount: Decimal | None = None
     deposit_streak: int = 0
     withdrawal_streak: int = 0
@@ -58,7 +63,14 @@ class UserState:
         """
         cutoff = now - WINDOW_SECONDS
         while self.deposit_window and self.deposit_window[0].time < cutoff:
-            self.deposit_window.popleft()
+            self.window_total -= self.deposit_window.popleft().amount
+
+    def observe(self, event: Event) -> None:
+        """Record any event, dispatching on its type."""
+        if event.type == EventType.WITHDRAW:
+            self.observe_withdrawal()
+        else:
+            self.observe_deposit(time=event.time, amount=event.amount)
 
     def observe_withdrawal(self) -> None:
         """Record a withdrawal event (rule 30 counting, rule 300 no-op)."""
@@ -70,6 +82,7 @@ class UserState:
         Resets the withdrawal streak; rules evaluate the post-update state."""
         self.prune_window(time)
         self.deposit_window.append(WindowDeposit(time=time, amount=amount))
+        self.window_total += amount
         self.withdrawal_streak = 0
         previous = self.last_deposit_amount
         self.last_deposit_amount = amount

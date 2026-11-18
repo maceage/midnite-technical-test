@@ -9,7 +9,7 @@ Run with: uvicorn alerting.main:app --port 5000
 
 from fastapi import FastAPI
 
-from alerting.models import Event, EventResponse, EventType
+from alerting.models import Event, EventResponse
 from alerting.rules import evaluate
 from alerting.state import StateStore
 
@@ -24,10 +24,7 @@ def create_app(store: StateStore) -> FastAPI:
         state = store.get_or_create(event.user_id)
 
         # Mutate first, then evaluate — rules read post-update state.
-        if event.type == EventType.WITHDRAW:
-            state.observe_withdrawal()
-        else:
-            state.observe_deposit(time=event.time, amount=event.amount)
+        state.observe(event)
 
         codes = evaluate(event, state)
 
