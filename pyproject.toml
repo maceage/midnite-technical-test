@@ -21,6 +21,7 @@ dev = [
     "httpx2>=2.16",  # required by fastapi.testclient.TestClient
     "ruff>=0.7",
     "hypothesis>=6.100",
+    "mypy>=1.10",
 ]
 
 [tool.hatch.build.targets.wheel]
@@ -36,3 +37,8 @@ target-version = "py312"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.mypy]
+strict = true
+plugins = ["pydantic.mypy"]
+files = ["src"]
