@@ -13,6 +13,7 @@ from alerting.constants import (
 )
 from alerting.state import (
     OutOfOrderEventError,
+    RememberedEvent,
     StateStore,
     UserState,
     WindowDeposit,
@@ -197,30 +198,35 @@ class TestWindowCap:
         assert _window_times(state) == [31]
 
 
+def _remembered(*codes: AlertCode) -> RememberedEvent:
+    return RememberedEvent(EventType.WITHDRAW, 0, Decimal("150.00"), codes)
+
+
 class TestRecentEvents:
     """Remembered event_ids for retry de-duplication."""
 
     def test_unseen_id_returns_none(self):
-        assert UserState().codes_for("a") is None
+        assert UserState().recall("a") is None
 
-    def test_remembers_codes(self):
+    def test_remembers_event(self):
         state = UserState()
-        state.remember("a", [AlertCode.LARGE_WITHDRAWAL])
-        assert state.codes_for("a") == [AlertCode.LARGE_WITHDRAWAL]
-
-    def test_remembers_empty_result(self):
-        """No alert is still a result: [] must not read as unseen."""
-        state = UserState()
-        state.remember("a", [])
-        assert state.codes_for("a") == []
+        state.remember("a", _remembered(AlertCode.LARGE_WITHDRAWAL))
+        assert state.recall("a") == _remembered(AlertCode.LARGE_WITHDRAWAL)
 
     def test_forgets_oldest_beyond_limit(self):
         state = UserState()
         for i in range(MAX_REMEMBERED_EVENT_IDS + 1):
-            state.remember(str(i), [])
-        assert state.codes_for("0") is None
-        assert state.codes_for("1") == []
+            state.remember(str(i), _remembered())
+        assert state.recall("0") is None
+        assert state.recall("1") == _remembered()
         assert len(state.recent_events) == MAX_REMEMBERED_EVENT_IDS
+
+    def test_matches_compares_payload_by_value(self):
+        event = _remembered()
+        assert event.matches(EventType.WITHDRAW, 0, Decimal("150.0"))
+        assert not event.matches(EventType.DEPOSIT, 0, Decimal("150.00"))
+        assert not event.matches(EventType.WITHDRAW, 1, Decimal("150.00"))
+        assert not event.matches(EventType.WITHDRAW, 0, Decimal("150.01"))
 
 
 class TestPruneWindow:
@@ -348,7 +354,7 @@ class TestStoredItemBudget:
         self._deposit(store, 1)
         self._deposit(store, 1)
         self._deposit(store, 2)
-        store.get_or_create(2).remember("a", [])
+        store.get_or_create(2).remember("a", _remembered())
         store.account(2)
         assert store.stored_items == 4
 
@@ -378,8 +384,8 @@ class TestStoredItemBudget:
         self._deposit(store, 1)
         self._deposit(store, 1)
         state = store.get_or_create(1)
-        state.remember("a", [])
-        state.remember("b", [])
+        state.remember("a", _remembered())
+        state.remember("b", _remembered())
         store.account(1)
         assert store.stored_items == 4
         assert len(store) == 1

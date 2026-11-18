@@ -18,7 +18,12 @@ from alerting.constants import AlertCode
 from alerting.log import configure_logging
 from alerting.models import Event, EventResponse
 from alerting.rules import evaluate
-from alerting.state import OutOfOrderEventError, StateStore, WindowFullError
+from alerting.state import (
+    OutOfOrderEventError,
+    RememberedEvent,
+    StateStore,
+    WindowFullError,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -41,11 +46,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         state = store.get_or_create(event.user_id)
 
         # A repeated event_id is a client retry: answer as before and
-        # leave state alone, so the event is not counted twice.
+        # leave state alone, so the event is not counted twice. The same
+        # id with a different payload is a client bug, not a retry.
         if event.event_id is not None:
-            cached = state.codes_for(event.event_id)
-            if cached is not None:
-                return _response(event.user_id, cached)
+            previous = state.recall(event.event_id)
+            if previous is not None:
+                if not previous.matches(event.type, event.time, event.amount):
+                    raise HTTPException(
+                        status.HTTP_409_CONFLICT,
+                        f"event_id {event.event_id!r} was already used for "
+                        "a different event",
+                    )
+                return _response(event.user_id, list(previous.codes))
 
         # Mutate first, then evaluate — rules read post-update state.
         try:
@@ -60,7 +72,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         codes = evaluate(event, state)
         if event.event_id is not None:
-            state.remember(event.event_id, codes)
+            state.remember(
+                event.event_id,
+                RememberedEvent(event.type, event.time, event.amount, tuple(codes)),
+            )
         store.account(event.user_id)
         if codes:
             # The response alone is not a durable record of an alert.
@@ -69,6 +84,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 extra={
                     "fields": {
                         "user_id": event.user_id,
+                        "event_id": event.event_id,
                         "time": event.time,
                         "type": str(event.type),
                         "amount": str(event.amount),

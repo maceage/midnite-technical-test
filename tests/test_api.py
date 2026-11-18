@@ -367,6 +367,19 @@ class TestIdempotency:
         r = post(type="withdraw", amount="150.00", time=0, event_id="a", user_id=2)
         assert r == {"alert": True, "alert_codes": [1100], "user_id": 2}
 
+    def test_reused_event_id_with_different_payload_returns_409(self, client, post):
+        post(type="withdraw", amount="150.00", time=0, event_id="a")
+        r = client.post("/event", json={
+            "type": "withdraw", "amount": "151.00", "user_id": 1, "time": 0,
+            "event_id": "a",
+        })
+        assert r.status_code == 409
+
+    def test_retry_with_equivalent_amount_formatting_is_a_retry(self, post):
+        """150.0 and 150.00 are the same amount, so this is a retry."""
+        first = post(type="withdraw", amount="150.00", time=0, event_id="a")
+        assert post(type="withdraw", amount="150.0", time=0, event_id="a") == first
+
     def test_retry_is_not_logged_again(self, post, caplog):
         with caplog.at_level(logging.WARNING, logger="alerting.main"):
             post(type="withdraw", amount="150.00", time=0, event_id="a")
@@ -383,7 +396,7 @@ class TestOperational:
         [record] = caplog.records
         assert record.getMessage() == "alert"
         assert record.fields == {
-            "user_id": 9, "time": 7, "type": "withdraw",
+            "user_id": 9, "event_id": None, "time": 7, "type": "withdraw",
             "amount": "150.00", "codes": [1100],
         }
 

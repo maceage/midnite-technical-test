@@ -43,6 +43,20 @@ class WindowDeposit:
     amount: Decimal
 
 
+@dataclass(frozen=True, slots=True)
+class RememberedEvent:
+    """An accepted event kept by event_id, to answer and check retries."""
+
+    type: EventType
+    time: int
+    amount: Decimal
+    codes: tuple[AlertCode, ...]
+
+    def matches(self, type_: EventType, time: int, amount: Decimal) -> bool:
+        """True if a retry carries the same payload as the original."""
+        return (self.type, self.time, self.amount) == (type_, time, amount)
+
+
 @dataclass(slots=True)
 class UserState:
     """Mutable per-user tracking needed by the alert rules.
@@ -61,8 +75,8 @@ class UserState:
             withdrawals; any deposit resets it to 0.
         last_event_time: Time of the user's most recent event (None if
             none yet), used to reject out-of-order events.
-        recent_events: Alert codes returned for the user's most recent
-            event_ids, oldest-first, capped at max_remembered_event_ids.
+        recent_events: The user's most recent accepted events by
+            event_id, oldest-first, capped at max_remembered_event_ids.
         max_window_deposits, max_remembered_event_ids: Per-user caps,
             set from Settings by the store.
     """
@@ -75,7 +89,7 @@ class UserState:
     deposit_streak: int = 0
     withdrawal_streak: int = 0
     last_event_time: int | None = None
-    recent_events: OrderedDict[str, list[AlertCode]] = field(
+    recent_events: OrderedDict[str, RememberedEvent] = field(
         default_factory=OrderedDict
     )
     max_window_deposits: int = MAX_WINDOW_DEPOSITS
@@ -99,14 +113,14 @@ class UserState:
         """Deposits plus remembered event_ids: what the store budgets."""
         return len(self.deposit_window) + len(self.recent_events)
 
-    def codes_for(self, event_id: str) -> list[AlertCode] | None:
-        """Codes previously returned for `event_id`, or None if unseen."""
+    def recall(self, event_id: str) -> RememberedEvent | None:
+        """The event previously accepted as `event_id`, or None."""
         return self.recent_events.get(event_id)
 
-    def remember(self, event_id: str, codes: list[AlertCode]) -> None:
-        """Record the response for `event_id`, forgetting the oldest id
-        once more than max_remembered_event_ids are held."""
-        self.recent_events[event_id] = codes
+    def remember(self, event_id: str, event: RememberedEvent) -> None:
+        """Record an accepted event, forgetting the oldest id once more
+        than max_remembered_event_ids are held."""
+        self.recent_events[event_id] = event
         if len(self.recent_events) > self.max_remembered_event_ids:
             self.recent_events.popitem(last=False)
 
