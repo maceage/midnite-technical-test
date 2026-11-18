@@ -7,7 +7,17 @@ rules, not magic numbers.
 """
 
 from decimal import Decimal
-from enum import IntEnum, unique
+from enum import IntEnum, StrEnum, unique
+
+# --- Event types -----------------------------------------------------
+
+@unique
+class EventType(StrEnum):
+    """The two user actions the brief defines."""
+
+    DEPOSIT = "deposit"
+    WITHDRAW = "withdraw"
+
 
 # --- Rule thresholds -------------------------------------------------
 

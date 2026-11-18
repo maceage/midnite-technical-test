@@ -3,7 +3,7 @@ from decimal import Decimal
 
 import pytest
 
-from alerting.models import Event
+from alerting.constants import EventType
 from alerting.state import OutOfOrderEventError, StateStore, UserState, WindowDeposit
 
 
@@ -116,13 +116,13 @@ class TestObserve:
 
     def test_withdraw_event_advances_withdrawal_streak(self):
         state = UserState()
-        state.observe(Event(type="withdraw", amount="1", user_id=1, time=0))
+        state.observe(EventType.WITHDRAW, time=0, amount=Decimal("1"))
         assert state.withdrawal_streak == 1
         assert list(state.deposit_window) == []
 
     def test_deposit_event_feeds_window(self):
         state = UserState()
-        state.observe(Event(type="deposit", amount="5", user_id=1, time=3))
+        state.observe(EventType.DEPOSIT, time=3, amount=Decimal("5"))
         assert _window_times(state) == [3]
         assert state.deposit_streak == 1
 
@@ -131,27 +131,27 @@ class TestEventOrdering:
     """observe() rejects events earlier than the previous one."""
 
     @staticmethod
-    def _event(type_: str, time: int) -> Event:
-        return Event(type=type_, amount="1", user_id=1, time=time)
+    def _observe(state: UserState, type_: str, time: int) -> None:
+        state.observe(EventType(type_), time=time, amount=Decimal("1"))
 
     def test_earlier_event_is_rejected(self):
         state = UserState()
-        state.observe(self._event("deposit", 10))
+        self._observe(state, "deposit", 10)
         with pytest.raises(OutOfOrderEventError):
-            state.observe(self._event("withdraw", 9))
+            self._observe(state, "withdraw", 9)
 
     def test_rejected_event_leaves_state_untouched(self):
         state = UserState()
-        state.observe(self._event("deposit", 10))
+        self._observe(state, "deposit", 10)
         before = repr(state)
         with pytest.raises(OutOfOrderEventError):
-            state.observe(self._event("deposit", 5))
+            self._observe(state, "deposit", 5)
         assert repr(state) == before
 
     def test_equal_time_is_allowed(self):
         state = UserState()
-        state.observe(self._event("deposit", 10))
-        state.observe(self._event("deposit", 10))
+        self._observe(state, "deposit", 10)
+        self._observe(state, "deposit", 10)
         assert _window_times(state) == [10, 10]
 
 

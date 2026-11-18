@@ -24,8 +24,9 @@ from alerting.constants import (
     LARGE_WITHDRAWAL_THRESHOLD,
     WINDOW_DEPOSIT_TOTAL_THRESHOLD,
     AlertCode,
+    EventType,
 )
-from alerting.models import Event, EventType
+from alerting.models import Event
 from alerting.state import UserState
 
 

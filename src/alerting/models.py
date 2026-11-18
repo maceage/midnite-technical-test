@@ -1,19 +1,15 @@
 """Request/response schemas for the /event endpoint."""
 
 from decimal import Decimal
-from enum import StrEnum, unique
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from alerting.constants import AMOUNT_DECIMAL_PLACES, AMOUNT_MAX_DIGITS, AlertCode
-
-
-@unique
-class EventType(StrEnum):
-    """The two user actions the brief defines."""
-
-    DEPOSIT = "deposit"
-    WITHDRAW = "withdraw"
+from alerting.constants import (
+    AMOUNT_DECIMAL_PLACES,
+    AMOUNT_MAX_DIGITS,
+    AlertCode,
+    EventType,
+)
 
 
 class Event(BaseModel):

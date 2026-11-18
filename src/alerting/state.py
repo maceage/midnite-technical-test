@@ -14,8 +14,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from decimal import Decimal
 
-from alerting.constants import WINDOW_SECONDS
-from alerting.models import Event, EventType
+from alerting.constants import WINDOW_SECONDS, EventType
 
 
 class OutOfOrderEventError(ValueError):
@@ -72,23 +71,23 @@ class UserState:
         while self.deposit_window and self.deposit_window[0].time < cutoff:
             self.window_total -= self.deposit_window.popleft().amount
 
-    def observe(self, event: Event) -> None:
+    def observe(self, type_: EventType, time: int, amount: Decimal) -> None:
         """Record any event, dispatching on its type.
 
         Raises OutOfOrderEventError, without changing any state, if the
         event is earlier than the previous one. Window pruning relies on
         times never going backwards; equal times are allowed.
         """
-        if self.last_event_time is not None and event.time < self.last_event_time:
+        if self.last_event_time is not None and time < self.last_event_time:
             raise OutOfOrderEventError(
-                f"time {event.time} is earlier than previous event time "
+                f"time {time} is earlier than previous event time "
                 f"{self.last_event_time}"
             )
-        self.last_event_time = event.time
-        if event.type == EventType.WITHDRAW:
+        self.last_event_time = time
+        if type_ == EventType.WITHDRAW:
             self.observe_withdrawal()
         else:
-            self.observe_deposit(time=event.time, amount=event.amount)
+            self.observe_deposit(time=time, amount=amount)
 
     def observe_withdrawal(self) -> None:
         """Record a withdrawal event (rule 30 counting, rule 300 no-op)."""

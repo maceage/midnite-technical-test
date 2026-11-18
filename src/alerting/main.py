@@ -8,6 +8,7 @@ Run with: uvicorn alerting.main:app --port 5000
 """
 
 import logging
+from importlib.metadata import version
 
 from fastapi import FastAPI, HTTPException, status
 
@@ -21,7 +22,9 @@ logger = logging.getLogger(__name__)
 def create_app(store: StateStore) -> FastAPI:
     """App factory: exists so tests can construct an isolated app."""
 
-    app = FastAPI(title="Midnite Event Alerting", version="1.0.0")
+    app = FastAPI(
+        title="Midnite Event Alerting", version=version("midnite-alerting")
+    )
 
     @app.post("/event", response_model=EventResponse)
     async def process_event(event: Event) -> EventResponse:
@@ -29,7 +32,7 @@ def create_app(store: StateStore) -> FastAPI:
 
         # Mutate first, then evaluate — rules read post-update state.
         try:
-            state.observe(event)
+            state.observe(event.type, event.time, event.amount)
         except OutOfOrderEventError as exc:
             raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
 
