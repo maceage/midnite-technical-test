@@ -57,6 +57,11 @@ EVENT_ID_MAX_LENGTH = 64
 #: above anything legitimate: code 123 fires long before this.
 MAX_WINDOW_DEPOSITS = 1000
 
+#: Most users whose state is held in memory. Beyond this the least
+#: recently active user is evicted, losing their streaks and window, so
+#: their next event starts fresh. Bounds memory in a long-running process.
+MAX_TRACKED_USERS = 100_000
+
 # --- Idempotency -----------------------------------------------------
 
 #: How many recent event_ids are remembered per user for de-duplicating

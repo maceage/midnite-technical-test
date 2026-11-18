@@ -295,6 +295,16 @@ class TestStateStore:
         store.get_or_create(1).observe_deposit(time=0, amount=Decimal("10.00"))
         assert store.get_or_create(1).last_deposit_amount == Decimal("10.00")
 
+    def test_evicts_least_recently_active_user_beyond_limit(self):
+        store = StateStore(max_users=2)
+        store.get_or_create(1).observe_withdrawal()
+        store.get_or_create(2).observe_withdrawal()
+        store.get_or_create(1)                     # user 1 now most recent
+        store.get_or_create(3)                     # evicts user 2
+        assert len(store) == 2
+        assert store.get_or_create(1).withdrawal_streak == 1
+        assert store.get_or_create(2).withdrawal_streak == 0  # fresh
+
     def test_stores_are_independent(self):
         """Each app instance gets its own store; tests rely on this."""
         a, b = StateStore(), StateStore()

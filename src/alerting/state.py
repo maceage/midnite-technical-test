@@ -16,6 +16,7 @@ from decimal import Decimal
 
 from alerting.constants import (
     MAX_REMEMBERED_EVENT_IDS,
+    MAX_TRACKED_USERS,
     MAX_WINDOW_DEPOSITS,
     WINDOW_SECONDS,
     AlertCode,
@@ -152,14 +153,25 @@ class StateStore:
     lock is required. If handlers were declared `def`, they'd run in the
     threadpool and a lock would become mandatory — noted so the choice
     is visible rather than accidental.
+
+    Holds at most `max_users` users, evicting the least recently active
+    one when a new user would exceed it.
     """
 
-    def __init__(self) -> None:
-        self._users: dict[int, UserState] = {}
+    def __init__(self, max_users: int = MAX_TRACKED_USERS) -> None:
+        self._max_users = max_users
+        self._users: OrderedDict[int, UserState] = OrderedDict()
+
+    def __len__(self) -> int:
+        return len(self._users)
 
     def get_or_create(self, user_id: int) -> UserState:
         state = self._users.get(user_id)
         if state is None:
             state = UserState()
             self._users[user_id] = state
+            if len(self._users) > self._max_users:
+                self._users.popitem(last=False)
+        else:
+            self._users.move_to_end(user_id)
         return state
