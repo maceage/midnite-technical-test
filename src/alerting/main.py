@@ -9,9 +9,13 @@ build their own with the factory)
 """
 
 import logging
+import secrets
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from importlib.metadata import version
+from typing import Annotated
 
-from fastapi import FastAPI, HTTPException, status
+from fastapi import Depends, FastAPI, Header, HTTPException, status
 
 from alerting.config import Settings
 from alerting.constants import AlertCode
@@ -34,26 +38,57 @@ def _response(user_id: int, codes: list[AlertCode]) -> EventResponse:
 def _error(
     status_code: int,
     type_: str,
-    field: str,
+    loc: list[str],
     msg: str,
     headers: dict[str, str] | None = None,
 ) -> HTTPException:
     """An error in the same shape as FastAPI's 422s, so clients parse one
     format: {"detail": [{"type", "loc", "msg"}]}."""
-    detail = [{"type": type_, "loc": ["body", field], "msg": msg}]
+    detail = [{"type": type_, "loc": loc, "msg": msg}]
     return HTTPException(status_code, detail, headers=headers)
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     """App factory: each app gets its own store, so tests are isolated."""
 
+    settings = settings or Settings()
     store = StateStore(settings)
 
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        # Logged at startup, after the entry point has configured logging.
+        if settings.api_key is None:
+            logger.warning("ALERTING_API_KEY is not set: /event is unauthenticated")
+        yield
+
     app = FastAPI(
-        title="Midnite Event Alerting", version=version("midnite-alerting")
+        title="Midnite Event Alerting",
+        version=version("midnite-alerting"),
+        lifespan=lifespan,
     )
 
-    @app.post("/event", response_model=EventResponse)
+    async def require_api_key(
+        x_api_key: Annotated[str | None, Header()] = None,
+    ) -> None:
+        expected = settings.api_key
+        if expected is None:
+            return
+        # compare_digest: constant time, so the key can't be guessed by timing.
+        if x_api_key is None or not secrets.compare_digest(
+            x_api_key.encode(), expected.encode()
+        ):
+            raise _error(
+                status.HTTP_401_UNAUTHORIZED,
+                "invalid_api_key",
+                ["header", "x-api-key"],
+                "missing or invalid X-API-Key header",
+            )
+
+    @app.post(
+        "/event",
+        response_model=EventResponse,
+        dependencies=[Depends(require_api_key)],
+    )
     async def process_event(event: Event) -> EventResponse:
         state = store.get_or_create(event.user_id)
 
@@ -67,7 +102,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     raise _error(
                         status.HTTP_409_CONFLICT,
                         "event_id_reused",
-                        "event_id",
+                        ["body", "event_id"],
                         f"event_id {event.event_id!r} was already used for "
                         "a different event",
                     )
@@ -78,7 +113,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             state.observe(event.type, event.time, event.amount)
         except OutOfOrderEventError as exc:
             raise _error(
-                status.HTTP_409_CONFLICT, "out_of_order", "time", str(exc)
+                status.HTTP_409_CONFLICT, "out_of_order", ["body", "time"], str(exc)
             ) from exc
         except WindowFullError as exc:
             store.account(event.user_id)  # the cap check pruned the window
@@ -87,7 +122,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise _error(
                 status.HTTP_429_TOO_MANY_REQUESTS,
                 "window_full",
-                "amount",
+                ["body", "amount"],
                 str(exc),
                 headers={"Retry-After": str(exc.retry_after)},
             ) from exc
