@@ -9,21 +9,9 @@ Run with: uvicorn alerting.main:app --port 5000
 
 from fastapi import FastAPI
 
-from alerting.models import Event, EventResponse
+from alerting.models import Event, EventResponse, EventType
 from alerting.rules import evaluate
 from alerting.state import StateStore
-
-
-def get_store() -> StateStore:
-    """Dependency providing the singleton in-memory store.
-
-    Overriding this in tests swaps in a fresh store per test case,
-    which is the only isolation mechanism the app needs.
-    """
-    return _STORE
-
-
-_STORE = StateStore()
 
 
 def create_app(store: StateStore) -> FastAPI:
@@ -36,7 +24,7 @@ def create_app(store: StateStore) -> FastAPI:
         state = store.get_or_create(event.user_id)
 
         # Mutate first, then evaluate — rules read post-update state.
-        if event.type == "withdraw":
+        if event.type == EventType.WITHDRAW:
             state.observe_withdrawal()
         else:
             state.observe_deposit(time=event.time, amount=event.amount)
@@ -52,4 +40,4 @@ def create_app(store: StateStore) -> FastAPI:
     return app
 
 
-app = create_app(_STORE)
+app = create_app(StateStore())

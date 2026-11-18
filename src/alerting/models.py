@@ -1,8 +1,7 @@
 """Request/response schemas for the /event endpoint."""
 
 from decimal import Decimal
-from enum import unique, Enum
-from typing import Literal
+from enum import StrEnum, unique
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -10,7 +9,9 @@ from alerting.constants import AlertCode
 
 
 @unique
-class EventType(str, Enum):
+class EventType(StrEnum):
+    """The two user actions the brief defines."""
+
     DEPOSIT = "deposit"
     WITHDRAW = "withdraw"
 
@@ -23,7 +24,7 @@ class Event(BaseModel):
       binary floating-point drift when summing across the 30s window.
     - Amounts must be strictly positive — a zero/negative deposit or
       withdrawal isn't a meaningful action, so we reject it (422).
-    - `type` restricted to the two literals the brief defines.
+    - `type` restricted to the two values the brief defines.
     - `user_id` must be a positive integer.
     - `time` is an int per the spec; monotonicity is assumed, not enforced
       (out-of-order events are undefined by the brief).
@@ -31,7 +32,7 @@ class Event(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    type: Literal["deposit", "withdraw"]
+    type: EventType
     amount: Decimal = Field(gt=Decimal("0"))
     user_id: int = Field(gt=0)
     time: int = Field(ge=0)

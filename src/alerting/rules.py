@@ -17,12 +17,20 @@ Comparison decisions (each has a boundary test):
 - 123 fires when the windowed total is strictly greater than 200
   ("exceeds"), counting the deposit that just arrived.
 """
-from alerting.constants import *
-from alerting.models import Event
-from alerting.state import UserState, WINDOW_SECONDS
+
+from alerting.constants import (
+    CONSECUTIVE_INCREASING_DEPOSIT_COUNT,
+    CONSECUTIVE_WITHDRAWAL_COUNT,
+    LARGE_WITHDRAWAL_THRESHOLD,
+    WINDOW_DEPOSIT_TOTAL_THRESHOLD,
+    AlertCode,
+)
+from alerting.models import Event, EventType
+from alerting.state import UserState
+
 
 def rule_large_withdrawal(event: Event, state: UserState) -> AlertCode | None:
-    if event.type == "withdraw" and event.amount > LARGE_WITHDRAWAL_THRESHOLD:
+    if event.type == EventType.WITHDRAW and event.amount > LARGE_WITHDRAWAL_THRESHOLD:
         return AlertCode.LARGE_WITHDRAWAL
     return None
 
@@ -33,15 +41,24 @@ def rule_consecutive_withdrawals(event: Event, state: UserState) -> AlertCode | 
     return None
 
 
-def rule_consecutive_increasing_deposits(event: Event, state: UserState) -> AlertCode | None:
-    if event.type == "deposit" and state.deposit_streak >= CONSECUTIVE_INCREASING_DEPOSIT_COUNT:
+def rule_consecutive_increasing_deposits(
+    event: Event, state: UserState
+) -> AlertCode | None:
+    if (
+        event.type == EventType.DEPOSIT
+        and state.deposit_streak >= CONSECUTIVE_INCREASING_DEPOSIT_COUNT
+    ):
         return AlertCode.CONSECUTIVE_INCREASING_DEPOSITS
     return None
 
 
-def rule_high_deposit_total_in_window(event: Event, state: UserState) -> AlertCode | None:
+def rule_high_deposit_total_in_window(
+    event: Event, state: UserState
+) -> AlertCode | None:
+    if event.type != EventType.DEPOSIT:
+        return None
     total = sum(d.amount for d in state.deposit_window)
-    if event.type == "deposit" and total > WINDOW_DEPOSIT_TOTAL_THRESHOLD:
+    if total > WINDOW_DEPOSIT_TOTAL_THRESHOLD:
         return AlertCode.HIGH_DEPOSITS_IN_WINDOW
     return None
 

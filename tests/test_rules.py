@@ -363,7 +363,8 @@ class TestRuleFunctions:
 
     def test_consecutive_withdrawals_reads_streak_threshold(self):
         event = _event("withdraw")
-        assert rule_consecutive_withdrawals(event, UserState(withdrawal_streak=2)) is None
+        below = UserState(withdrawal_streak=2)
+        assert rule_consecutive_withdrawals(event, below) is None
         assert (
             rule_consecutive_withdrawals(event, UserState(withdrawal_streak=3))
             is AlertCode.THREE_CONSECUTIVE_WITHDRAWALS
@@ -371,7 +372,8 @@ class TestRuleFunctions:
 
     def test_increasing_deposits_reads_streak_threshold(self):
         event = _event("deposit")
-        assert rule_consecutive_increasing_deposits(event, UserState(deposit_streak=2)) is None
+        below = UserState(deposit_streak=2)
+        assert rule_consecutive_increasing_deposits(event, below) is None
         assert (
             rule_consecutive_increasing_deposits(event, UserState(deposit_streak=3))
             is AlertCode.CONSECUTIVE_INCREASING_DEPOSITS
