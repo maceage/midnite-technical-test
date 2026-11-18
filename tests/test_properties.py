@@ -5,14 +5,21 @@ running total). The reference below instead re-scans each user's full
 history on every event, written straight from the README's documented
 interpretations. Hypothesis generates interleaved event streams for a
 few users and checks every response matches.
+
+A second test adds the operational paths to the stream — retries by
+event_id, changed retries, out-of-order times and the window cap — and
+checks status codes against a reference model of those rules too.
 """
 
+from collections import OrderedDict
+from dataclasses import dataclass, field
 from decimal import Decimal
 
 from fastapi.testclient import TestClient
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
+from alerting.config import Settings
 from alerting.main import create_app
 
 History = list[tuple[str, Decimal, int]]
@@ -83,3 +90,104 @@ def test_engine_matches_reference(stream):
 
         assert r.status_code == 200
         assert r.json()["alert_codes"] == reference_codes(history), history
+
+
+WINDOW_CAP = 2
+REMEMBERED_IDS = 2
+
+Payload = tuple[str, Decimal, int]
+
+
+@dataclass
+class ReferenceUser:
+    history: History = field(default_factory=list)
+    last_time: int | None = None
+    #: Every event_id ever sent for this user, with its payload, so a
+    #: retry can target an id the engine has already forgotten.
+    issued: dict[str, Payload] = field(default_factory=dict)
+    remembered: OrderedDict[str, list[int]] = field(default_factory=OrderedDict)
+
+
+ops = st.lists(
+    st.tuples(
+        st.sampled_from(["plain", "new_id", "retry", "retry_changed"]),
+        st.sampled_from(["deposit", "withdraw"]),
+        amounts,
+        st.integers(min_value=1, max_value=2),        # user_id
+        st.one_of(time_steps, st.sampled_from([-1, -10])),  # may go backwards
+        st.integers(min_value=0, max_value=3),        # which earlier id to retry
+    ),
+    max_size=40,
+)
+
+
+def _expect_new_event(
+    user: ReferenceUser, event_id: str | None, payload: Payload
+) -> tuple[int, object]:
+    """Expected outcome of an event the engine hasn't seen (or forgot)."""
+    type_, amount, time = payload
+    in_window = sum(
+        1 for t_, _, t in user.history if t_ == "deposit" and t >= time - 30
+    )
+    if user.last_time is not None and time < user.last_time:
+        return 409, "out_of_order"
+    if type_ == "deposit" and in_window >= WINDOW_CAP:
+        return 429, "window_full"
+    user.history.append(payload)
+    user.last_time = time
+    codes = reference_codes(user.history)
+    if event_id is not None:
+        user.remembered[event_id] = codes
+        if len(user.remembered) > REMEMBERED_IDS:
+            user.remembered.popitem(last=False)
+    return 200, codes
+
+
+@settings(max_examples=300, deadline=None)
+@given(ops)
+def test_operational_paths_match_reference(stream):
+    client = TestClient(create_app(Settings(
+        max_window_deposits=WINDOW_CAP, max_remembered_event_ids=REMEMBERED_IDS,
+    )))
+    users: dict[int, ReferenceUser] = {}
+    clock = 0
+    next_id = 0
+    for kind, type_, amount, user_id, step, pick in stream:
+        time = max(0, clock + step)
+        clock = max(clock, time)
+        user = users.setdefault(user_id, ReferenceUser())
+        payload: Payload = (type_, amount, time)
+        event_id = None
+
+        if kind.startswith("retry") and user.issued:
+            ids = list(user.issued)
+            event_id = ids[-1 - pick % len(ids)]
+            payload = user.issued[event_id]
+            if kind == "retry_changed":
+                payload = (payload[0], payload[1] + Decimal("0.01"), payload[2])
+            if event_id in user.remembered:
+                if kind == "retry_changed":
+                    expected: tuple[int, object] = (409, "event_id_reused")
+                else:
+                    expected = (200, user.remembered[event_id])
+            else:
+                # Forgotten (or never accepted): the engine sees a new event.
+                expected = _expect_new_event(user, event_id, payload)
+        else:
+            if kind != "plain":
+                event_id, next_id = f"e{next_id}", next_id + 1
+                user.issued[event_id] = payload
+            expected = _expect_new_event(user, event_id, payload)
+
+        type_, amount, time = payload
+        body = {"type": type_, "amount": str(amount), "user_id": user_id, "time": time}
+        if event_id is not None:
+            body["event_id"] = event_id
+        r = client.post("/event", json=body)
+
+        status, result = expected
+        assert r.status_code == status, (body, r.json())
+        if status == 200:
+            assert r.json()["alert_codes"] == result, (body, user.history)
+        else:
+            assert r.json()["detail"][0]["type"] == result
