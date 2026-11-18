@@ -15,11 +15,14 @@ from contextlib import asynccontextmanager
 from importlib.metadata import version
 from typing import Annotated
 
-from fastapi import Depends, FastAPI, Header, HTTPException, status
+from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response, status
+from fastapi.responses import PlainTextResponse
+from starlette.middleware.base import RequestResponseEndpoint
 
 from alerting.config import Settings
 from alerting.constants import AlertCode
 from alerting.lock import ProcessLock
+from alerting.metrics import Metrics
 from alerting.models import Event, EventResponse
 from alerting.rules import evaluate
 from alerting.state import (
@@ -57,6 +60,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     settings = settings or Settings()
     store = StateStore(settings)
+    metrics = Metrics()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -165,6 +169,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 RememberedEvent(event.type, event.time, event.amount, tuple(codes)),
             )
         store.account(event.user_id)
+        metrics.alerts.update(int(c) for c in codes)
         if codes:
             # The response alone is not a durable record of an alert.
             logger.warning(
@@ -182,6 +187,25 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
 
         return _response(event.user_id, codes)
+
+    @app.middleware("http")
+    async def count_event_responses(
+        request: Request, call_next: RequestResponseEndpoint
+    ) -> Response:
+        # Middleware sees every outcome, including 401s and 422s raised
+        # before the handler runs.
+        response = await call_next(request)
+        if request.url.path == "/event" and request.method == "POST":
+            metrics.event_responses[response.status_code] += 1
+        return response
+
+    @app.get(
+        "/metrics",
+        response_class=PlainTextResponse,
+        dependencies=[Depends(require_api_key)],
+    )
+    async def prometheus_metrics() -> str:
+        return metrics.render(store.evictions, len(store), store.stored_items)
 
     @app.get("/health")
     async def health() -> dict[str, str]:

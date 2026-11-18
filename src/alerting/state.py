@@ -11,7 +11,7 @@ Design notes:
 """
 
 import logging
-from collections import OrderedDict, deque
+from collections import Counter, OrderedDict, deque
 from dataclasses import dataclass, field
 from decimal import Decimal
 
@@ -202,6 +202,8 @@ class StateStore:
         self._users: OrderedDict[int, UserState] = OrderedDict()
         self._sizes: dict[int, int] = {}
         self._stored_items = 0
+        #: Evictions so far, by the limit that caused them.
+        self.evictions: Counter[str] = Counter()
 
     def __len__(self) -> int:
         return len(self._users)
@@ -240,6 +242,7 @@ class StateStore:
     def _evict_oldest(self, reason: str) -> None:
         user_id, _ = self._users.popitem(last=False)
         self._stored_items -= self._sizes.pop(user_id, 0)
+        self.evictions[reason] += 1
         # Their streaks, window and remembered event_ids are lost: their
         # next event starts fresh, and a late retry would count again.
         logger.info(
