@@ -14,7 +14,6 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from alerting.main import create_app
-from alerting.state import StateStore
 
 History = list[tuple[str, Decimal, int]]
 
@@ -70,7 +69,7 @@ events = st.lists(
 @settings(max_examples=200, deadline=None)
 @given(events)
 def test_engine_matches_reference(stream):
-    client = TestClient(create_app(StateStore()))
+    client = TestClient(create_app())
     histories: dict[int, History] = {}
     time = 0
     for type_, amount, user_id, step in stream:

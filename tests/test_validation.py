@@ -1,6 +1,8 @@
 import pytest
+from fastapi.testclient import TestClient
 
-from alerting.constants import MAX_WINDOW_DEPOSITS
+from alerting.config import Settings
+from alerting.main import create_app
 
 
 class TestSchemaRejection:
@@ -172,10 +174,22 @@ class TestEventOrdering:
 class TestWindowCap:
     """Deposits beyond the per-user window cap are refused."""
 
-    def test_deposit_beyond_window_cap_returns_429(self, client, post):
-        for _ in range(MAX_WINDOW_DEPOSITS):
-            post(amount="1.00", time=0)
-        r = client.post("/event", json={
-            "type": "deposit", "amount": "1.00", "user_id": 1, "time": 0,
+    @pytest.fixture
+    def capped(self):
+        return TestClient(create_app(Settings(max_window_deposits=2)))
+
+    @staticmethod
+    def _deposit(client, time=0):
+        return client.post("/event", json={
+            "type": "deposit", "amount": "1.00", "user_id": 1, "time": time,
         })
-        assert r.status_code == 429
+
+    def test_deposit_beyond_window_cap_returns_429(self, capped):
+        self._deposit(capped)
+        self._deposit(capped)
+        assert self._deposit(capped).status_code == 429
+
+    def test_room_returns_once_deposits_age_out(self, capped):
+        self._deposit(capped)
+        self._deposit(capped)
+        assert self._deposit(capped, time=31).status_code == 200

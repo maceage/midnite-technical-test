@@ -14,9 +14,9 @@ from collections import OrderedDict, deque
 from dataclasses import dataclass, field
 from decimal import Decimal
 
+from alerting.config import Settings
 from alerting.constants import (
     MAX_REMEMBERED_EVENT_IDS,
-    MAX_TRACKED_USERS,
     MAX_WINDOW_DEPOSITS,
     WINDOW_SECONDS,
     AlertCode,
@@ -29,7 +29,7 @@ class OutOfOrderEventError(ValueError):
 
 
 class WindowFullError(ValueError):
-    """The user already has MAX_WINDOW_DEPOSITS deposits in the window."""
+    """The user's deposit window is already at its cap."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -59,7 +59,9 @@ class UserState:
         last_event_time: Time of the user's most recent event (None if
             none yet), used to reject out-of-order events.
         recent_events: Alert codes returned for the user's most recent
-            event_ids, oldest-first, capped at MAX_REMEMBERED_EVENT_IDS.
+            event_ids, oldest-first, capped at max_remembered_event_ids.
+        max_window_deposits, max_remembered_event_ids: Per-user caps,
+            set from Settings by the store.
     """
 
     deposit_window: deque[WindowDeposit] = field(
@@ -73,6 +75,8 @@ class UserState:
     recent_events: OrderedDict[str, list[AlertCode]] = field(
         default_factory=OrderedDict
     )
+    max_window_deposits: int = MAX_WINDOW_DEPOSITS
+    max_remembered_event_ids: int = MAX_REMEMBERED_EVENT_IDS
 
     def prune_window(self, now: int) -> None:
         """Drop deposits older than WINDOW_SECONDS relative to `now`.
@@ -93,9 +97,9 @@ class UserState:
 
     def remember(self, event_id: str, codes: list[AlertCode]) -> None:
         """Record the response for `event_id`, forgetting the oldest id
-        once more than MAX_REMEMBERED_EVENT_IDS are held."""
+        once more than max_remembered_event_ids are held."""
         self.recent_events[event_id] = codes
-        if len(self.recent_events) > MAX_REMEMBERED_EVENT_IDS:
+        if len(self.recent_events) > self.max_remembered_event_ids:
             self.recent_events.popitem(last=False)
 
     def observe(self, type_: EventType, time: int, amount: Decimal) -> None:
@@ -104,7 +108,7 @@ class UserState:
         Raises OutOfOrderEventError if the event is earlier than the
         previous one (window pruning relies on times never going
         backwards; equal times are allowed), or WindowFullError if a
-        deposit would exceed MAX_WINDOW_DEPOSITS. Either way the event
+        deposit would exceed max_window_deposits. Either way the event
         is not recorded.
         """
         if self.last_event_time is not None and time < self.last_event_time:
@@ -114,9 +118,9 @@ class UserState:
             )
         if type_ == EventType.DEPOSIT:
             self.prune_window(time)
-            if len(self.deposit_window) >= MAX_WINDOW_DEPOSITS:
+            if len(self.deposit_window) >= self.max_window_deposits:
                 raise WindowFullError(
-                    f"more than {MAX_WINDOW_DEPOSITS} deposits in the window"
+                    f"more than {self.max_window_deposits} deposits in the window"
                 )
         self.last_event_time = time
         if type_ == EventType.WITHDRAW:
@@ -154,12 +158,12 @@ class StateStore:
     threadpool and a lock would become mandatory — noted so the choice
     is visible rather than accidental.
 
-    Holds at most `max_users` users, evicting the least recently active
-    one when a new user would exceed it.
+    Holds at most `settings.max_tracked_users` users, evicting the least
+    recently active one when a new user would exceed it.
     """
 
-    def __init__(self, max_users: int = MAX_TRACKED_USERS) -> None:
-        self._max_users = max_users
+    def __init__(self, settings: Settings | None = None) -> None:
+        self._settings = settings or Settings()
         self._users: OrderedDict[int, UserState] = OrderedDict()
 
     def __len__(self) -> int:
@@ -168,9 +172,12 @@ class StateStore:
     def get_or_create(self, user_id: int) -> UserState:
         state = self._users.get(user_id)
         if state is None:
-            state = UserState()
+            state = UserState(
+                max_window_deposits=self._settings.max_window_deposits,
+                max_remembered_event_ids=self._settings.max_remembered_event_ids,
+            )
             self._users[user_id] = state
-            if len(self._users) > self._max_users:
+            if len(self._users) > self._settings.max_tracked_users:
                 self._users.popitem(last=False)
         else:
             self._users.move_to_end(user_id)

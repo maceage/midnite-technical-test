@@ -1,0 +1,42 @@
+"""Operational settings, overridable through environment variables.
+
+Rule thresholds are business rules and stay fixed in constants.py; the
+values here are capacity limits that may reasonably differ between
+deployments. Defaults come from constants.py.
+"""
+
+import os
+from collections.abc import Mapping
+from dataclasses import dataclass
+
+from alerting.constants import (
+    MAX_REMEMBERED_EVENT_IDS,
+    MAX_TRACKED_USERS,
+    MAX_WINDOW_DEPOSITS,
+)
+
+ENV_PREFIX = "ALERTING_"
+
+
+@dataclass(frozen=True, slots=True)
+class Settings:
+    max_tracked_users: int = MAX_TRACKED_USERS
+    max_window_deposits: int = MAX_WINDOW_DEPOSITS
+    max_remembered_event_ids: int = MAX_REMEMBERED_EVENT_IDS
+
+    def __post_init__(self) -> None:
+        for name in ("max_tracked_users", "max_window_deposits",
+                     "max_remembered_event_ids"):
+            if getattr(self, name) < 1:
+                raise ValueError(f"{name} must be at least 1")
+
+    @classmethod
+    def from_env(cls, environ: Mapping[str, str] = os.environ) -> "Settings":
+        """Build settings from ALERTING_<FIELD> variables, e.g.
+        ALERTING_MAX_TRACKED_USERS=5000; unset variables keep defaults."""
+        overrides = {
+            name: int(environ[ENV_PREFIX + name.upper()])
+            for name in cls.__dataclass_fields__
+            if ENV_PREFIX + name.upper() in environ
+        }
+        return cls(**overrides)

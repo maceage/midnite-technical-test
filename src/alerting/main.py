@@ -4,7 +4,8 @@ Glue only: parse (Pydantic), mutate state, evaluate rules, respond.
 No business logic lives here by design.
 
 Run with: uvicorn alerting.main:app --port 5000
-(the app module exposes a pre-built instance; use the factory in tests)
+(the module exposes an instance configured from the environment; tests
+build their own with the factory)
 """
 
 import logging
@@ -12,6 +13,7 @@ from importlib.metadata import version
 
 from fastapi import FastAPI, HTTPException, status
 
+from alerting.config import Settings
 from alerting.constants import AlertCode
 from alerting.log import configure_logging
 from alerting.models import Event, EventResponse
@@ -25,8 +27,10 @@ def _response(user_id: int, codes: list[AlertCode]) -> EventResponse:
     return EventResponse(alert=bool(codes), alert_codes=codes, user_id=user_id)
 
 
-def create_app(store: StateStore) -> FastAPI:
-    """App factory: exists so tests can construct an isolated app."""
+def create_app(settings: Settings | None = None) -> FastAPI:
+    """App factory: each app gets its own store, so tests are isolated."""
+
+    store = StateStore(settings)
 
     app = FastAPI(
         title="Midnite Event Alerting", version=version("midnite-alerting")
@@ -81,4 +85,4 @@ def create_app(store: StateStore) -> FastAPI:
 
 
 configure_logging()
-app = create_app(StateStore())
+app = create_app(Settings.from_env())

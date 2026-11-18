@@ -2,13 +2,12 @@ import pytest
 from fastapi.testclient import TestClient
 
 from alerting.main import create_app
-from alerting.state import StateStore
 
 
 @pytest.fixture
 def client() -> TestClient:
     """App with a fresh store per test — total isolation."""
-    return TestClient(create_app(StateStore()))
+    return TestClient(create_app())
 
 
 @pytest.fixture

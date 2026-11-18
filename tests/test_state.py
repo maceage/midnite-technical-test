@@ -3,6 +3,7 @@ from decimal import Decimal
 
 import pytest
 
+from alerting.config import Settings
 from alerting.constants import (
     MAX_REMEMBERED_EVENT_IDS,
     MAX_WINDOW_DEPOSITS,
@@ -296,7 +297,7 @@ class TestStateStore:
         assert store.get_or_create(1).last_deposit_amount == Decimal("10.00")
 
     def test_evicts_least_recently_active_user_beyond_limit(self):
-        store = StateStore(max_users=2)
+        store = StateStore(Settings(max_tracked_users=2))
         store.get_or_create(1).observe_withdrawal()
         store.get_or_create(2).observe_withdrawal()
         store.get_or_create(1)                     # user 1 now most recent
@@ -304,6 +305,11 @@ class TestStateStore:
         assert len(store) == 2
         assert store.get_or_create(1).withdrawal_streak == 1
         assert store.get_or_create(2).withdrawal_streak == 0  # fresh
+
+    def test_new_users_get_the_configured_caps(self):
+        settings = Settings(max_window_deposits=2, max_remembered_event_ids=3)
+        state = StateStore(settings).get_or_create(1)
+        assert (state.max_window_deposits, state.max_remembered_event_ids) == (2, 3)
 
     def test_stores_are_independent(self):
         """Each app instance gets its own store; tests rely on this."""
