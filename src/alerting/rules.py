@@ -36,7 +36,10 @@ def rule_large_withdrawal(event: Event, state: UserState) -> AlertCode | None:
 
 
 def rule_consecutive_withdrawals(event: Event, state: UserState) -> AlertCode | None:
-    if state.withdrawal_streak >= CONSECUTIVE_WITHDRAWAL_COUNT:
+    if (
+        event.type == EventType.WITHDRAW
+        and state.withdrawal_streak >= CONSECUTIVE_WITHDRAWAL_COUNT
+    ):
         return AlertCode.THREE_CONSECUTIVE_WITHDRAWALS
     return None
 

@@ -48,6 +48,12 @@ class TestRuleFunctions:
             is AlertCode.CONSECUTIVE_INCREASING_DEPOSITS
         )
 
+    def test_consecutive_withdrawals_never_fires_on_deposit(self):
+        """Each rule checks its own event type rather than relying on a
+        deposit having reset the streak."""
+        state = UserState(withdrawal_streak=5)
+        assert rule_consecutive_withdrawals(_event("deposit"), state) is None
+
     def test_increasing_deposits_never_fires_on_withdrawal(self):
         state = UserState(deposit_streak=5)
         assert rule_consecutive_increasing_deposits(_event("withdraw"), state) is None
@@ -72,7 +78,7 @@ class TestRuleFunctions:
             state.deposit_streak,
             state.withdrawal_streak,
         )
-        assert evaluate(_event("deposit", "250"), state) == [30, 300, 123]
+        assert evaluate(_event("deposit", "250"), state) == [300, 123]
         evaluate(_event("withdraw", "150.00"), state)
         evaluate(_event("deposit", "50.00"), state)
         after = (
