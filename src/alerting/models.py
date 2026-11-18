@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from alerting.constants import (
     AMOUNT_DECIMAL_PLACES,
     AMOUNT_MAX_DIGITS,
+    EVENT_ID_MAX_LENGTH,
     AlertCode,
     EventType,
 )
@@ -24,6 +25,9 @@ class Event(BaseModel):
       money, and an unbounded magnitude can overflow the window sum.
     - `type` restricted to the two values the brief defines.
     - `user_id` must be a positive integer.
+    - `event_id` is an optional client-supplied id. A repeat of a recently
+      seen id for the same user is treated as a retry: it returns the
+      original response and does not change state.
     - `time` is a non-negative int per the spec. Per-user ordering is
       enforced in state.py (409), since window pruning depends on it.
     """
@@ -38,6 +42,9 @@ class Event(BaseModel):
     )
     user_id: int = Field(gt=0)
     time: int = Field(ge=0)
+    event_id: str | None = Field(
+        default=None, min_length=1, max_length=EVENT_ID_MAX_LENGTH
+    )
 
 
 class EventResponse(BaseModel):

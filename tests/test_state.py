@@ -3,7 +3,7 @@ from decimal import Decimal
 
 import pytest
 
-from alerting.constants import EventType
+from alerting.constants import MAX_REMEMBERED_EVENT_IDS, AlertCode, EventType
 from alerting.state import OutOfOrderEventError, StateStore, UserState, WindowDeposit
 
 
@@ -153,6 +153,32 @@ class TestEventOrdering:
         self._observe(state, "deposit", 10)
         self._observe(state, "deposit", 10)
         assert _window_times(state) == [10, 10]
+
+
+class TestRecentEvents:
+    """Remembered event_ids for retry de-duplication."""
+
+    def test_unseen_id_returns_none(self):
+        assert UserState().codes_for("a") is None
+
+    def test_remembers_codes(self):
+        state = UserState()
+        state.remember("a", [AlertCode.LARGE_WITHDRAWAL])
+        assert state.codes_for("a") == [AlertCode.LARGE_WITHDRAWAL]
+
+    def test_remembers_empty_result(self):
+        """No alert is still a result: [] must not read as unseen."""
+        state = UserState()
+        state.remember("a", [])
+        assert state.codes_for("a") == []
+
+    def test_forgets_oldest_beyond_limit(self):
+        state = UserState()
+        for i in range(MAX_REMEMBERED_EVENT_IDS + 1):
+            state.remember(str(i), [])
+        assert state.codes_for("0") is None
+        assert state.codes_for("1") == []
+        assert len(state.recent_events) == MAX_REMEMBERED_EVENT_IDS
 
 
 class TestPruneWindow:

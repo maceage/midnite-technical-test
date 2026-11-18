@@ -48,6 +48,12 @@ class TestSchemaRejection:
         {"type": "deposit", "amount": ["10.00"], "user_id": 1, "time": 0},
         {"type": "deposit", "amount": "10.00", "user_id": 1.5, "time": 0},
         {"type": "deposit", "amount": "10.00", "user_id": 1, "time": 1.5},
+        {"type": "deposit", "amount": "10.00", "user_id": 1, "time": 0,
+         "event_id": ""},
+        {"type": "deposit", "amount": "10.00", "user_id": 1, "time": 0,
+         "event_id": "x" * 65},
+        {"type": "deposit", "amount": "10.00", "user_id": 1, "time": 0,
+         "event_id": 5},
     ])
     def test_wrong_values_and_types_return_422(self, client, payload):
         r = client.post("/event", json=payload)

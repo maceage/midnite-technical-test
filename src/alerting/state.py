@@ -10,11 +10,16 @@ Design notes:
   minimum to make its next decision.
 """
 
-from collections import deque
+from collections import OrderedDict, deque
 from dataclasses import dataclass, field
 from decimal import Decimal
 
-from alerting.constants import WINDOW_SECONDS, EventType
+from alerting.constants import (
+    MAX_REMEMBERED_EVENT_IDS,
+    WINDOW_SECONDS,
+    AlertCode,
+    EventType,
+)
 
 
 class OutOfOrderEventError(ValueError):
@@ -47,6 +52,8 @@ class UserState:
             withdrawals; any deposit resets it to 0.
         last_event_time: Time of the user's most recent event (None if
             none yet), used to reject out-of-order events.
+        recent_events: Alert codes returned for the user's most recent
+            event_ids, oldest-first, capped at MAX_REMEMBERED_EVENT_IDS.
     """
 
     deposit_window: deque[WindowDeposit] = field(
@@ -57,6 +64,9 @@ class UserState:
     deposit_streak: int = 0
     withdrawal_streak: int = 0
     last_event_time: int | None = None
+    recent_events: OrderedDict[str, list[AlertCode]] = field(
+        default_factory=OrderedDict
+    )
 
     def prune_window(self, now: int) -> None:
         """Drop deposits older than WINDOW_SECONDS relative to `now`.
@@ -70,6 +80,17 @@ class UserState:
         cutoff = now - WINDOW_SECONDS
         while self.deposit_window and self.deposit_window[0].time < cutoff:
             self.window_total -= self.deposit_window.popleft().amount
+
+    def codes_for(self, event_id: str) -> list[AlertCode] | None:
+        """Codes previously returned for `event_id`, or None if unseen."""
+        return self.recent_events.get(event_id)
+
+    def remember(self, event_id: str, codes: list[AlertCode]) -> None:
+        """Record the response for `event_id`, forgetting the oldest id
+        once more than MAX_REMEMBERED_EVENT_IDS are held."""
+        self.recent_events[event_id] = codes
+        if len(self.recent_events) > MAX_REMEMBERED_EVENT_IDS:
+            self.recent_events.popitem(last=False)
 
     def observe(self, type_: EventType, time: int, amount: Decimal) -> None:
         """Record any event, dispatching on its type.

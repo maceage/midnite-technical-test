@@ -12,11 +12,16 @@ from importlib.metadata import version
 
 from fastapi import FastAPI, HTTPException, status
 
+from alerting.constants import AlertCode
 from alerting.models import Event, EventResponse
 from alerting.rules import evaluate
 from alerting.state import OutOfOrderEventError, StateStore
 
 logger = logging.getLogger(__name__)
+
+
+def _response(user_id: int, codes: list[AlertCode]) -> EventResponse:
+    return EventResponse(alert=bool(codes), alert_codes=codes, user_id=user_id)
 
 
 def create_app(store: StateStore) -> FastAPI:
@@ -30,6 +35,13 @@ def create_app(store: StateStore) -> FastAPI:
     async def process_event(event: Event) -> EventResponse:
         state = store.get_or_create(event.user_id)
 
+        # A repeated event_id is a client retry: answer as before and
+        # leave state alone, so the event is not counted twice.
+        if event.event_id is not None:
+            cached = state.codes_for(event.event_id)
+            if cached is not None:
+                return _response(event.user_id, cached)
+
         # Mutate first, then evaluate — rules read post-update state.
         try:
             state.observe(event.type, event.time, event.amount)
@@ -37,6 +49,8 @@ def create_app(store: StateStore) -> FastAPI:
             raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
 
         codes = evaluate(event, state)
+        if event.event_id is not None:
+            state.remember(event.event_id, codes)
         if codes:
             # The response alone is not a durable record of an alert.
             logger.warning(
@@ -48,11 +62,7 @@ def create_app(store: StateStore) -> FastAPI:
                 [int(c) for c in codes],
             )
 
-        return EventResponse(
-            alert=bool(codes),
-            alert_codes=codes,
-            user_id=event.user_id,
-        )
+        return _response(event.user_id, codes)
 
     @app.get("/health")
     async def health() -> dict[str, str]:

@@ -48,6 +48,16 @@ AMOUNT_DECIMAL_PLACES = 2
 #: unbounded amount such as "9e999999" would otherwise trigger (500).
 AMOUNT_MAX_DIGITS = 12
 
+#: Longest accepted client-supplied event_id.
+EVENT_ID_MAX_LENGTH = 64
+
+# --- Idempotency -----------------------------------------------------
+
+#: How many recent event_ids are remembered per user for de-duplicating
+#: client retries. Older ids are forgotten, so a retry arriving after
+#: this many newer events would be processed again.
+MAX_REMEMBERED_EVENT_IDS = 1000
+
 # --- Alert codes ------------------------------------------------------
 
 @unique

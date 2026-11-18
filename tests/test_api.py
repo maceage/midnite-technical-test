@@ -332,6 +332,45 @@ class TestMultiFireAndIsolation:
         assert r["user_id"] == 42
 
 
+class TestIdempotency:
+    """A repeated event_id is a retry, not a new event."""
+
+    def test_retried_withdrawal_is_not_counted_twice(self, post):
+        post(type="withdraw", amount="1.00", time=0, event_id="a")
+        post(type="withdraw", amount="1.00", time=1, event_id="b")
+        r = post(type="withdraw", amount="1.00", time=1, event_id="b")  # retry
+        assert r["alert"] is False  # a run of two, not three
+
+    def test_retry_returns_the_original_response(self, post):
+        first = post(type="withdraw", amount="150.00", time=0, event_id="a")
+        retry = post(type="withdraw", amount="150.00", time=0, event_id="a")
+        assert retry == first == {"alert": True, "alert_codes": [1100], "user_id": 1}
+
+    def test_retry_after_newer_events_is_not_a_conflict(self, post):
+        """Ordering is only checked for new events, so a late retry is
+        answered from the cache rather than rejected with 409."""
+        post(amount="10.00", time=0, event_id="a")
+        post(amount="10.00", time=5, event_id="b")
+        r = post(amount="10.00", time=0, event_id="a")
+        assert r["alert"] is False
+
+    def test_without_event_id_every_request_counts(self, post):
+        for _ in range(3):
+            r = post(type="withdraw", amount="1.00", time=0)
+        assert r["alert_codes"] == [30]
+
+    def test_event_ids_are_per_user(self, post):
+        post(type="withdraw", amount="150.00", time=0, event_id="a", user_id=1)
+        r = post(type="withdraw", amount="150.00", time=0, event_id="a", user_id=2)
+        assert r == {"alert": True, "alert_codes": [1100], "user_id": 2}
+
+    def test_retry_is_not_logged_again(self, post, caplog):
+        with caplog.at_level(logging.WARNING, logger="alerting.main"):
+            post(type="withdraw", amount="150.00", time=0, event_id="a")
+            post(type="withdraw", amount="150.00", time=0, event_id="a")
+        assert len(caplog.records) == 1
+
+
 class TestOperational:
     """Logging and health endpoints."""
 
