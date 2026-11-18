@@ -4,6 +4,8 @@ Each class pins one alert code's documented interpretation; the rule
 functions themselves are unit-tested in test_rules.py.
 """
 
+import logging
+
 
 class TestLargeWithdrawal:
     """1100: withdrawal amount over 100 (strictly greater)."""
@@ -328,3 +330,25 @@ class TestMultiFireAndIsolation:
     def test_user_id_echoed_in_response(self, post):
         r = post(amount="10.00", time=0, user_id=42)
         assert r["user_id"] == 42
+
+
+class TestOperational:
+    """Logging and health endpoints."""
+
+    def test_alert_is_logged(self, post, caplog):
+        with caplog.at_level(logging.WARNING, logger="alerting.main"):
+            post(type="withdraw", amount="150.00", time=7, user_id=9)
+        [record] = caplog.records
+        assert record.getMessage() == (
+            "alert user_id=9 time=7 type=withdraw amount=150.00 codes=[1100]"
+        )
+
+    def test_no_log_when_nothing_fires(self, post, caplog):
+        with caplog.at_level(logging.WARNING, logger="alerting.main"):
+            post(amount="1.00")
+        assert caplog.records == []
+
+    def test_health(self, client):
+        r = client.get("/health")
+        assert r.status_code == 200
+        assert r.json() == {"status": "ok"}
