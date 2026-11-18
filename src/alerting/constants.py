@@ -51,6 +51,12 @@ AMOUNT_MAX_DIGITS = 12
 #: Longest accepted client-supplied event_id.
 EVENT_ID_MAX_LENGTH = 64
 
+#: Most deposits one user may have inside a single 30-second window.
+#: Each costs memory until it ages out, and events can share a time, so
+#: without a cap one client could grow the window without bound. Far
+#: above anything legitimate: code 123 fires long before this.
+MAX_WINDOW_DEPOSITS = 1000
+
 # --- Idempotency -----------------------------------------------------
 
 #: How many recent event_ids are remembered per user for de-duplicating

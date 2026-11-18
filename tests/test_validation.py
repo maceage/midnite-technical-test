@@ -1,5 +1,7 @@
 import pytest
 
+from alerting.constants import MAX_WINDOW_DEPOSITS
+
 
 class TestSchemaRejection:
     """Malformed payloads return 422 with field-level detail."""
@@ -165,3 +167,15 @@ class TestEventOrdering:
         post(time=100, user_id=1)
         r = post(time=0, user_id=2)
         assert r["alert"] is False
+
+
+class TestWindowCap:
+    """Deposits beyond the per-user window cap are refused."""
+
+    def test_deposit_beyond_window_cap_returns_429(self, client, post):
+        for _ in range(MAX_WINDOW_DEPOSITS):
+            post(amount="1.00", time=0)
+        r = client.post("/event", json={
+            "type": "deposit", "amount": "1.00", "user_id": 1, "time": 0,
+        })
+        assert r.status_code == 429

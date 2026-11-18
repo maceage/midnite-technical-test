@@ -15,7 +15,7 @@ from fastapi import FastAPI, HTTPException, status
 from alerting.constants import AlertCode
 from alerting.models import Event, EventResponse
 from alerting.rules import evaluate
-from alerting.state import OutOfOrderEventError, StateStore
+from alerting.state import OutOfOrderEventError, StateStore, WindowFullError
 
 logger = logging.getLogger(__name__)
 
@@ -47,6 +47,10 @@ def create_app(store: StateStore) -> FastAPI:
             state.observe(event.type, event.time, event.amount)
         except OutOfOrderEventError as exc:
             raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
+        except WindowFullError as exc:
+            raise HTTPException(
+                status.HTTP_429_TOO_MANY_REQUESTS, str(exc)
+            ) from exc
 
         codes = evaluate(event, state)
         if event.event_id is not None:

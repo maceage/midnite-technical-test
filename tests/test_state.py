@@ -3,8 +3,19 @@ from decimal import Decimal
 
 import pytest
 
-from alerting.constants import MAX_REMEMBERED_EVENT_IDS, AlertCode, EventType
-from alerting.state import OutOfOrderEventError, StateStore, UserState, WindowDeposit
+from alerting.constants import (
+    MAX_REMEMBERED_EVENT_IDS,
+    MAX_WINDOW_DEPOSITS,
+    AlertCode,
+    EventType,
+)
+from alerting.state import (
+    OutOfOrderEventError,
+    StateStore,
+    UserState,
+    WindowDeposit,
+    WindowFullError,
+)
 
 
 def _window_times(state: UserState) -> list[int]:
@@ -153,6 +164,35 @@ class TestEventOrdering:
         self._observe(state, "deposit", 10)
         self._observe(state, "deposit", 10)
         assert _window_times(state) == [10, 10]
+
+
+class TestWindowCap:
+    """observe() refuses deposits beyond MAX_WINDOW_DEPOSITS."""
+
+    @staticmethod
+    def _fill(state: UserState, time: int = 0) -> None:
+        for _ in range(MAX_WINDOW_DEPOSITS):
+            state.observe(EventType.DEPOSIT, time=time, amount=Decimal("1"))
+
+    def test_deposit_beyond_cap_is_rejected_unrecorded(self):
+        state = UserState()
+        self._fill(state)
+        before = repr(state)
+        with pytest.raises(WindowFullError):
+            state.observe(EventType.DEPOSIT, time=0, amount=Decimal("1"))
+        assert repr(state) == before
+
+    def test_withdrawals_are_unaffected(self):
+        state = UserState()
+        self._fill(state)
+        state.observe(EventType.WITHDRAW, time=0, amount=Decimal("1"))
+        assert state.withdrawal_streak == 1
+
+    def test_room_returns_once_deposits_age_out(self):
+        state = UserState()
+        self._fill(state)
+        state.observe(EventType.DEPOSIT, time=31, amount=Decimal("1"))
+        assert _window_times(state) == [31]
 
 
 class TestRecentEvents:

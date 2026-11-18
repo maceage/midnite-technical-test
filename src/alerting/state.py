@@ -16,6 +16,7 @@ from decimal import Decimal
 
 from alerting.constants import (
     MAX_REMEMBERED_EVENT_IDS,
+    MAX_WINDOW_DEPOSITS,
     WINDOW_SECONDS,
     AlertCode,
     EventType,
@@ -24,6 +25,10 @@ from alerting.constants import (
 
 class OutOfOrderEventError(ValueError):
     """An event's time is earlier than the user's previous event."""
+
+
+class WindowFullError(ValueError):
+    """The user already has MAX_WINDOW_DEPOSITS deposits in the window."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -95,15 +100,23 @@ class UserState:
     def observe(self, type_: EventType, time: int, amount: Decimal) -> None:
         """Record any event, dispatching on its type.
 
-        Raises OutOfOrderEventError, without changing any state, if the
-        event is earlier than the previous one. Window pruning relies on
-        times never going backwards; equal times are allowed.
+        Raises OutOfOrderEventError if the event is earlier than the
+        previous one (window pruning relies on times never going
+        backwards; equal times are allowed), or WindowFullError if a
+        deposit would exceed MAX_WINDOW_DEPOSITS. Either way the event
+        is not recorded.
         """
         if self.last_event_time is not None and time < self.last_event_time:
             raise OutOfOrderEventError(
                 f"time {time} is earlier than previous event time "
                 f"{self.last_event_time}"
             )
+        if type_ == EventType.DEPOSIT:
+            self.prune_window(time)
+            if len(self.deposit_window) >= MAX_WINDOW_DEPOSITS:
+                raise WindowFullError(
+                    f"more than {MAX_WINDOW_DEPOSITS} deposits in the window"
+                )
         self.last_event_time = time
         if type_ == EventType.WITHDRAW:
             self.observe_withdrawal()
