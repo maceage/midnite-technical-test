@@ -155,6 +155,9 @@ class TestEventOrdering:
             "type": "deposit", "amount": "10.00", "user_id": 1, "time": 9,
         })
         assert r.status_code == 409
+        [error] = r.json()["detail"]
+        assert error["type"] == "out_of_order"
+        assert error["loc"] == ["body", "time"]
 
     def test_rejected_event_does_not_count_towards_streak(self, client, post):
         post(type="withdraw", amount="1.00", time=10)
@@ -188,6 +191,22 @@ class TestWindowCap:
         self._deposit(capped)
         self._deposit(capped)
         assert self._deposit(capped).status_code == 429
+
+    def test_429_says_when_a_slot_frees(self, capped):
+        """Oldest deposit at t=0 leaves the window [t-30, t] at t=31;
+        asked at t=10, that is 21 seconds away."""
+        self._deposit(capped, time=0)
+        self._deposit(capped, time=5)
+        r = self._deposit(capped, time=10)
+        assert r.headers["Retry-After"] == "21"
+        assert self._deposit(capped, time=31).status_code == 200
+
+    def test_429_uses_the_common_error_shape(self, capped):
+        self._deposit(capped)
+        self._deposit(capped)
+        [error] = self._deposit(capped).json()["detail"]
+        assert error["type"] == "window_full"
+        assert error["loc"] == ["body", "amount"]
 
     def test_room_returns_once_deposits_age_out(self, capped):
         self._deposit(capped)

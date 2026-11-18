@@ -32,7 +32,15 @@ class OutOfOrderEventError(ValueError):
 
 
 class WindowFullError(ValueError):
-    """The user's deposit window is already at its cap."""
+    """The user's deposit window is already at its cap.
+
+    `retry_after` is how many time units until the oldest deposit ages
+    out of the window, freeing a slot.
+    """
+
+    def __init__(self, message: str, retry_after: int) -> None:
+        super().__init__(message)
+        self.retry_after = retry_after
 
 
 @dataclass(frozen=True, slots=True)
@@ -141,8 +149,10 @@ class UserState:
         if type_ == EventType.DEPOSIT:
             self.prune_window(time)
             if len(self.deposit_window) >= self.max_window_deposits:
+                oldest = self.deposit_window[0].time
                 raise WindowFullError(
-                    f"more than {self.max_window_deposits} deposits in the window"
+                    f"more than {self.max_window_deposits} deposits in the window",
+                    retry_after=oldest + WINDOW_SECONDS + 1 - time,
                 )
         self.last_event_time = time
         if type_ == EventType.WITHDRAW:

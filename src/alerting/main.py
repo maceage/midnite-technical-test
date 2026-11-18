@@ -32,6 +32,19 @@ def _response(user_id: int, codes: list[AlertCode]) -> EventResponse:
     return EventResponse(alert=bool(codes), alert_codes=codes, user_id=user_id)
 
 
+def _error(
+    status_code: int,
+    type_: str,
+    field: str,
+    msg: str,
+    headers: dict[str, str] | None = None,
+) -> HTTPException:
+    """An error in the same shape as FastAPI's 422s, so clients parse one
+    format: {"detail": [{"type", "loc", "msg"}]}."""
+    detail = [{"type": type_, "loc": ["body", field], "msg": msg}]
+    return HTTPException(status_code, detail, headers=headers)
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     """App factory: each app gets its own store, so tests are isolated."""
 
@@ -52,8 +65,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             previous = state.recall(event.event_id)
             if previous is not None:
                 if not previous.matches(event.type, event.time, event.amount):
-                    raise HTTPException(
+                    raise _error(
                         status.HTTP_409_CONFLICT,
+                        "event_id_reused",
+                        "event_id",
                         f"event_id {event.event_id!r} was already used for "
                         "a different event",
                     )
@@ -63,11 +78,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         try:
             state.observe(event.type, event.time, event.amount)
         except OutOfOrderEventError as exc:
-            raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
+            raise _error(
+                status.HTTP_409_CONFLICT, "out_of_order", "time", str(exc)
+            ) from exc
         except WindowFullError as exc:
             store.account(event.user_id)  # the cap check pruned the window
-            raise HTTPException(
-                status.HTTP_429_TOO_MANY_REQUESTS, str(exc)
+            # Event time is assumed to be in seconds, as the brief's
+            # "30-second window" implies.
+            raise _error(
+                status.HTTP_429_TOO_MANY_REQUESTS,
+                "window_full",
+                "amount",
+                str(exc),
+                headers={"Retry-After": str(exc.retry_after)},
             ) from exc
 
         codes = evaluate(event, state)

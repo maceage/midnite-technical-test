@@ -374,6 +374,9 @@ class TestIdempotency:
             "event_id": "a",
         })
         assert r.status_code == 409
+        [error] = r.json()["detail"]
+        assert error["type"] == "event_id_reused"
+        assert error["loc"] == ["body", "event_id"]
 
     def test_retry_with_equivalent_amount_formatting_is_a_retry(self, post):
         """150.0 and 150.00 are the same amount, so this is a retry."""
