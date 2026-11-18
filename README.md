@@ -14,6 +14,7 @@ With [uv](https://docs.astral.sh/uv/) (uses the committed `uv.lock`):
 uv sync --extra dev
 uv run pytest                    # run the test suite
 uv run ruff check .              # lint
+uv run mypy                      # strict type check
 uv run uvicorn alerting.main:app --port 5000
 ```
 
@@ -37,19 +38,28 @@ curl -XPOST http://127.0.0.1:5000/event -H 'Content-Type: application/json' \
 Interactive API docs are available at `http://127.0.0.1:5000/docs`
 (generated from the Pydantic models by FastAPI). `GET /health` returns
 `{"status": "ok"}` for liveness checks. CI (`.github/workflows/ci.yml`)
-runs ruff and pytest on every push.
+runs ruff, mypy and pytest on every push.
+
+Optionally, an event may include an `event_id` (1–64 characters) so client
+retries are safe — see *Retries* below:
+
+```bash
+curl -XPOST http://127.0.0.1:5000/event -H 'Content-Type: application/json' \
+  -d '{"type": "withdraw", "amount": "150.00", "user_id": 1, "time": 5, "event_id": "abc-123"}'
+```
 
 ## Design Overview
 
-The service is deliberately small — five modules, no framework magic:
+The service is deliberately small — six modules, no framework magic:
 
 - **`models.py`** — Pydantic request/response schemas. All input validation happens here, declaratively: the schema *is* the validation answer.
-- **`state.py`** — in-memory per-user state: streak counters, a rolling window of recent deposits with a running total, and the last event time. All mutation lives here and nowhere else.
+- **`state.py`** — in-memory per-user state: streak counters, a rolling window of recent deposits with a running total, the last event time and recently seen event ids. All mutation lives here and nowhere else.
 - **`rules.py`** — pure functions, `(event, state) -> alert code | None`. Rules never mutate state, which makes each independently unit-testable.
-- **`constants.py`** — every threshold, input limit and alert code, with the interpretation decisions documented beside them.
-- **`main.py`** — glue only: parse, observe, evaluate, log, respond.
+- **`constants.py`** — event types, every threshold, input and memory limit, and alert code, with the interpretation decisions documented beside them.
+- **`log.py`** — JSON log formatting.
+- **`main.py`** — glue only: parse, de-duplicate, observe, evaluate, log, respond.
 
-The `/event` flow is: Pydantic parses and validates → `UserState.observe(event)` checks ordering and updates the user's state → every rule is evaluated against post-update state → fired codes are logged and returned. One event may legitimately trigger multiple codes.
+The `/event` flow is: Pydantic parses and validates → a repeated `event_id` returns its earlier response → `UserState.observe()` checks ordering and the window cap, then updates the user's state → every rule is evaluated against post-update state → fired codes are logged and returned. One event may legitimately trigger multiple codes.
 
 ## Key Decisions
 
@@ -59,11 +69,20 @@ The `/event` flow is: Pydantic parses and validates → `UserState.observe(event
 
 **Per-user isolation.** All state is keyed by `user_id`. Events from different users interleave freely without affecting each other's streaks, windows or clocks.
 
+**Bounded memory.** Three caps keep a long-running process from growing without limit, each chosen far above legitimate use:
+- At most 100,000 users are held; beyond that the least recently active user is evicted. Their streaks and window are lost, so their next event starts fresh — a small loss of alert recall traded for bounded memory.
+- At most 1,000 deposits per user inside one 30-second window; a further deposit gets 429 and is not recorded. Code 123 fires long before this.
+- At most 1,000 remembered event ids per user (see *Retries*).
+
+**Retries.** The brief's payload has no id, so a client that retries after a timeout would have its event counted twice — enough to fire code 30 falsely. An optional `event_id` fixes this: if the user has sent that id among their last 1,000 events, the original response is returned and nothing changes. Requests without an id behave exactly as before. A reused id with a *different* payload is still treated as a retry; clients must not reuse ids.
+
 **Concurrency.** The handler is `async def` and does only in-memory CPU work with no `await`, so all store access happens on the event-loop thread and no lock is needed. If handlers were `def`, FastAPI would run them in a threadpool and the store would need a `threading.Lock`.
 
-**Error handling.** Malformed input — unparseable JSON or schema violations — gets FastAPI's single 422 shape with field-level detail. An event that is valid on its own but earlier than the user's previous event gets 409 Conflict, since it clashes with stored state rather than being malformed. Rejected events never change state.
+**Error handling.** Malformed input — unparseable JSON or schema violations — gets FastAPI's single 422 shape with field-level detail. An event that is valid on its own but earlier than the user's previous event gets 409 Conflict, since it clashes with stored state rather than being malformed. A deposit beyond the window cap gets 429. Rejected events never change state.
 
-**Alerts are logged.** Each alerting event is logged at WARNING with user, time, type, amount and codes, so alerts are recorded server-side and not only in the HTTP response.
+**Alerts are logged as JSON.** Each alerting event is logged at WARNING as one JSON object (user_id, time, type, amount, codes), so alerts are recorded server-side and indexable, not only returned in the HTTP response. Amounts are included deliberately: an alert can't be investigated without them, and no personal details are logged.
+
+**Testing.** Example tests pin each documented interpretation at its boundary. A Hypothesis property test then checks every response against a brute-force reference that re-scans the user's full history, over generated streams biased towards boundary amounts and times. It was confirmed to catch off-by-one mutations in every rule.
 
 ## Assumptions and Ambiguity Calls
 
@@ -85,10 +104,10 @@ made, each pinned by a named test:
 
 ## Limitations and What I'd Change Next
 
-- No eviction of inactive users — in a long-running process the per-user map grows without bound. A periodic sweep or last-seen expiry is the obvious fix.
 - Restart clears all state. The fix is replaying the event stream, which the derive-state-from-events design already permits.
 - Single process only. Scaling out would need a shared store or sticky routing by `user_id`.
 - Ordering is enforced per user, not globally, which is all the rules need.
+- The memory caps are constants, not configuration.
 
 ## Challenges Encountered
 
@@ -103,6 +122,6 @@ The lesson: boundary tests that pin each documented interpretation turn "some te
 ## Use of AI Tools
 
 - **Proton Lumo** — scaffolding the module structure, drafting initial versions of the models, state, rules and tests, and discussing the ambiguity trade-offs (rolling vs reset-on-fire, the closed window boundary, Decimal everywhere).
-- **Claude Code** — expanding the test suite, then reviewing the finished solution against the brief and implementing the review's fixes: amount bounds (found an overflow that returned 500), per-user time ordering, a running window total, lint cleanup, test reorganisation, alert logging, a health endpoint, CI and these README updates.
+- **Claude Code** — expanding the test suite, then reviewing the finished solution against the brief and implementing the review's fixes: amount bounds (found an overflow that returned 500), per-user time ordering, a running window total, retry de-duplication, memory caps, lint cleanup, test reorganisation, JSON alert logging, a health endpoint, the property test, mypy, CI and these README updates.
 
 I specified the design decisions, reviewed all generated code and debugged the failures described above. All code was read and understood before submission; the test suite is the evidence that behaviour matches the documented decisions.
