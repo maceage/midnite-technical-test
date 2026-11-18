@@ -39,8 +39,8 @@ class TestSettingsFromEnv:
             Settings.from_env({"ALERTING_API_KEY": ""})
 
     @pytest.mark.parametrize("value", ["0", "-1", "abc"])
-    def test_rejects_invalid_values(self, value):
-        with pytest.raises(ValueError):
+    def test_rejects_invalid_values_naming_the_variable(self, value):
+        with pytest.raises(ValueError, match="ALERTING_MAX_WINDOW_DEPOSITS"):
             Settings.from_env({"ALERTING_MAX_WINDOW_DEPOSITS": value})
 
     def test_configured_window_cap_applies_to_the_app(self):

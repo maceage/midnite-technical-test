@@ -57,8 +57,21 @@ class Settings:
         ALERTING_MAX_TRACKED_USERS=5000 or ALERTING_API_KEY=...; unset
         variables keep defaults."""
         limits = {
-            name: int(environ[ENV_PREFIX + name.upper()])
+            name: _positive_int(environ, ENV_PREFIX + name.upper())
             for name in _LIMITS
             if ENV_PREFIX + name.upper() in environ
         }
         return cls(**limits, api_key=environ.get(ENV_PREFIX + "API_KEY"))
+
+
+def _positive_int(environ: Mapping[str, str], var: str) -> int:
+    """Parse `var`, naming it in the error so a bad deployment setting
+    is easy to find."""
+    raw = environ[var]
+    try:
+        value = int(raw)
+    except ValueError:
+        value = 0
+    if value < 1:
+        raise ValueError(f"{var} must be a positive integer, got {raw!r}")
+    return value
