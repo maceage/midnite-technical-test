@@ -1,8 +1,9 @@
 """Operational settings, overridable through environment variables.
 
 Rule thresholds are business rules and stay fixed in constants.py; the
-values here are capacity limits and the API key, which may reasonably
-differ between deployments. Limit defaults come from constants.py.
+values here are capacity limits, the API key and the lock file, which
+may reasonably differ between deployments. Limit defaults come from
+constants.py.
 """
 
 import os

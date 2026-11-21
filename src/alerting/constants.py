@@ -1,6 +1,8 @@
 """Business constants: alert codes and rule thresholds.
 
-Single source of truth for the numbers the brief defines. Keeping
+Single source of truth for the numbers the brief defines, plus the
+input and memory limits added beyond it (whose defaults config.py
+lets a deployment override). Keeping
 thresholds here (rather than inline in rules.py) makes every
 ambiguity decision greppable and demonstrates the values are business
 rules, not magic numbers.
@@ -54,7 +56,8 @@ EVENT_ID_MAX_LENGTH = 64
 #: Most deposits one user may have inside a single 30-second window.
 #: Each costs memory until it ages out, and events can share a time, so
 #: without a cap one client could grow the window without bound. Far
-#: above anything legitimate: code 123 fires long before this.
+#: above anything legitimate. Code 123 usually fires long before this,
+#: but not always: 1000 deposits of 0.01 total only 10.
 MAX_WINDOW_DEPOSITS = 1000
 
 #: Most users whose state is held in memory. Beyond this the least
@@ -63,7 +66,8 @@ MAX_WINDOW_DEPOSITS = 1000
 MAX_TRACKED_USERS = 100_000
 
 #: Most deposits plus remembered event_ids held across ALL users. The
-#: per-user caps multiply by the user cap (100k x 2k items ~ 50 GB), so
+#: per-user caps multiply by the user cap (100k x 2k = 200M items, tens
+#: of GB at the rate measured below), so
 #: they alone don't bound memory; this does. With every default limit
 #: full and every item at its largest, state measures ~400 MiB
 #: (scripts/measure_memory.py). Beyond it, least recently active users

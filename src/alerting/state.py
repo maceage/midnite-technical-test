@@ -182,7 +182,7 @@ class UserState:
 
 
 class StateStore:
-    """Thread-safe-by-construction single-process store keyed by user_id.
+    """Single-process, single-threaded store keyed by user_id (no lock).
 
     Concurrency note (README material): with FastAPI's default async
     handlers this map is only touched from the event loop thread, so no

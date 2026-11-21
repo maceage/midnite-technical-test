@@ -1,7 +1,7 @@
 """Server entry point: `python -m alerting` (or the `alerting` script).
 
 Listens on HOST:PORT (default 127.0.0.1:5000, matching the brief's curl
-example) with every log line, uvicorn's included, as JSON.
+example) with the app's and uvicorn's log lines as JSON.
 
 Without ALERTING_API_KEY the endpoint is open, which is fine on the
 loopback interface but not on a reachable one: the server refuses to

@@ -76,7 +76,8 @@ state.
 ## Memory
 
 Per-user caps alone don't bound memory, because they multiply by the
-number of users (100,000 users × 2,000 items is ~50 GB). The store also
+number of users (100,000 users × 2,000 items is 200 million items, tens
+of GB at the rate measured below). The store also
 enforces a total of 1,000,000 deposits plus remembered ids across all
 users. With every default limit full and every item at its largest,
 state measures **401 MiB** (`scripts/measure_memory.py`);

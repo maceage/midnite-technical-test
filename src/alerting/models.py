@@ -17,8 +17,9 @@ class Event(BaseModel):
     """An inbound user action.
 
     Validation decisions (documented in README):
-    - `amount` arrives as a string per the spec; coerced to Decimal to avoid
-      binary floating-point drift when summing across the 30s window.
+    - `amount` arrives as a string per the spec (a JSON number is also
+      accepted); coerced to Decimal to avoid binary floating-point drift
+      when summing across the 30s window.
     - Amounts must be strictly positive — a zero/negative deposit or
       withdrawal isn't a meaningful action, so we reject it (422).
     - Amounts have at most 2 decimal places and 12 digits: they are
@@ -28,8 +29,9 @@ class Event(BaseModel):
     - `event_id` is an optional client-supplied id. A repeat of a recently
       seen id for the same user is treated as a retry: it returns the
       original response and does not change state.
-    - `time` is a non-negative int per the spec. Per-user ordering is
-      enforced in state.py (409), since window pruning depends on it.
+    - `time` is an int per the spec; we also require it to be
+      non-negative. Per-user ordering is checked in state.py and
+      reported as 409 by main.py, since window pruning depends on it.
     """
 
     model_config = ConfigDict(extra="forbid")

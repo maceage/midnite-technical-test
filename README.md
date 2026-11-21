@@ -72,7 +72,7 @@ configuration, retries, error responses, memory limits and metrics.
 - **`state.py`** — in-memory per-user state: streak counters and a rolling deposit window with a running total (plus, for the extras, the last event time, recent event ids, and the store's memory limits). All mutation lives here.
 - **`rules.py`** — pure functions, `(event, state) -> alert code | None`. Rules never mutate state, so each is independently unit-testable.
 - **`constants.py`** — rule thresholds and alert codes, with interpretation decisions documented beside them.
-- **`main.py`** — glue only: parse, observe, evaluate, respond.
+- **`main.py`** — the endpoint: parse, observe, evaluate, respond, plus retries, error mapping, auth, logging and metrics.
 
 The extras live in `config.py`, `lock.py`, `log.py`, `metrics.py` and `__main__.py`.
 

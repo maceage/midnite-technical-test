@@ -1,7 +1,9 @@
 """FastAPI application exposing POST /event.
 
-Glue only: parse (Pydantic), mutate state, evaluate rules, respond.
-No business logic lives here by design.
+Parse (Pydantic), mutate state, evaluate rules, respond. The alert
+rules live in rules.py and state changes in state.py; this module adds
+the request-level concerns around them: event_id retries, mapping
+state errors to HTTP responses, auth, alert logging and metrics.
 
 Run with: python -m alerting   (JSON logs; see __main__.py)
 (the module exposes an instance configured from the environment; tests
